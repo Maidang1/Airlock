@@ -20,8 +20,17 @@ final class MacChromeWindow {
         let process: Process
         let expiry: Task<Void, Never>
     }
+    // The user's off-the-record browser: one temporary-profile Chrome with
+    // --incognito. No expiry; the surface closes it explicitly, and the
+    // registry entry lets an interrupted helper clean it up like a login.
+    private struct Private {
+        let directory: URL
+        let process: Process
+        let entry: URL
+    }
     private var logins: [String: Login] = [:]
     private var currentLogin: String?
+    private var privateBrowser: Private?
 
     private init() {
         var rule: SecRequirement?
@@ -93,13 +102,25 @@ final class MacChromeWindow {
         }
     }
 
-    private var activeDirectory: URL { currentLogin.flatMap { logins[$0]?.directory } ?? profile }
-    func owns(_ pid: pid_t) -> Bool { applications(activeDirectory).contains { $0.processIdentifier == pid } }
+    // Every Chrome process this helper manages: the normal profile, an
+    // active authorization, or the user's off-the-record browser.
+    private var managedDirectories: [URL] {
+        var directories = [profile]
+        if let privateBrowser, privateBrowser.process.isRunning { directories.append(privateBrowser.directory) }
+        directories += logins.values.filter { $0.process.isRunning }.map(\.directory)
+        return directories
+    }
+    private func managedApplications() -> [NSRunningApplication] {
+        managedDirectories.flatMap(applications)
+    }
+    func owns(_ pid: pid_t) -> Bool { managedApplications().contains { $0.processIdentifier == pid } }
     var status: [String: Any] {
         let regular = applications(profile).first
+        let managed = managedApplications()
         var result: [String: Any] = ["surface": "browser", "installed": fm.fileExists(atPath: app.path),
-         "running": !applications(activeDirectory).isEmpty, "version": Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-         "login": currentLogin != nil, "screen": CGPreflightScreenCaptureAccess(),
+         "running": !managed.isEmpty, "version": Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+         "login": currentLogin != nil, "incognito": privateBrowser.map { $0.process.isRunning } == true,
+         "screen": CGPreflightScreenCaptureAccess(),
          "input": AXIsProcessTrusted(), "input_protocol": 1, "persistent": true, "push_frames": true]
         if let regular {
             result["profile_pid"] = regular.processIdentifier
@@ -186,6 +207,36 @@ final class MacChromeWindow {
             }
             address = raw
         }
+        if input.incognito == true {
+            // The user's private window: a genuine --incognito Chrome on its
+            // own temporary profile. Reuse the running instance; a failure is
+            // reported and never falls back to the normal profile.
+            if let privateBrowser, privateBrowser.process.isRunning {
+                applications(privateBrowser.directory).first?.activate()
+                return
+            }
+            let id = UUID().uuidString
+            let directory = temporaryProfile(id)
+            let entry = loginRegistry.appendingPathComponent(id)
+            try fm.createDirectory(at: loginRegistry, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            var args = ["--user-data-dir=" + directory.path, "--no-first-run", "--no-default-browser-check", "--incognito"]
+            if let address { args.append(address) }
+            let process: Process
+            do {
+                try Data().write(to: entry, options: .withoutOverwriting)
+                process = try start(args)
+            } catch { removeTemporaryProfile(directory, entry: entry); throw error }
+            privateBrowser = Private(directory: directory, process: process, entry: entry)
+            process.terminationHandler = { [weak self] _ in
+                Task { @MainActor in
+                    if self?.privateBrowser?.directory == directory { self?.privateBrowser = nil }
+                    self?.removeTemporaryProfile(directory, entry: entry)
+                }
+            }
+            applications(directory).first?.activate()
+            return
+        }
         if let login = input.login {
             guard login.range(of: "^[a-f0-9-]{16,64}$", options: .regularExpression) != nil, let address else { throw Failure(8, "invalid_login") }
             if let existing = logins[login], existing.process.isRunning {
@@ -243,7 +294,19 @@ final class MacChromeWindow {
         if login.process.isRunning { login.process.terminate() }
         if currentLogin == token {
             currentLogin = logins.keys.sorted().first
-            applications(activeDirectory).first?.activate()
+            managedApplications().first?.activate()
+        }
+    }
+
+    // Closing the private window ends the whole off-the-record session; the
+    // termination handler removes the temporary profile afterwards.
+    func closeIncognito() {
+        guard let privateBrowser else { return }
+        if privateBrowser.process.isRunning {
+            privateBrowser.process.terminate()
+        } else {
+            removeTemporaryProfile(privateBrowser.directory, entry: privateBrowser.entry)
+            self.privateBrowser = nil
         }
     }
 
@@ -270,7 +333,16 @@ final class MacChromeWindow {
 
     func window() async throws -> SCWindow {
         guard CGPreflightScreenCaptureAccess() else { throw Failure(6, "screen_recording_permission") }
-        let apps = applications(activeDirectory)
+        // An authorization stays pinned: the login window must remain
+        // capturable even when another Chrome window is frontmost. Outside a
+        // login, the frontmost window of any managed Chrome wins, so the
+        // off-the-record window is shareable exactly like the normal one.
+        let apps: [NSRunningApplication]
+        if let login = currentLogin, let pending = logins[login], pending.process.isRunning {
+            apps = applications(pending.directory)
+        } else {
+            apps = managedApplications()
+        }
         let pids = Set(apps.map(\.processIdentifier))
         guard !pids.isEmpty else { throw Failure(3, "not_running") }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

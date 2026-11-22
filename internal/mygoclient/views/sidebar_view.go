@@ -638,52 +638,42 @@ func (r *RootView) sidebarNavItem(c *ui.Context, pal Palette, selectedNav, id st
 }
 
 func (r *RootView) pickAndOpenProject() {
-	_, _ = r.pickAndActivateProject()
+	r.pickAndActivateProject(nil)
 }
 
-func (r *RootView) pickAndActivateProject() (string, bool) {
+func (r *RootView) pickAndActivateProject(afterApprove func(string)) {
 	if r.Bridge == nil {
-		return "", false
+		return
 	}
 	paths, err := r.Bridge.OpenDialog(core.NativeDialogOptions{
 		Title:     "选择要授权给 Airlock 的项目目录",
 		Directory: true,
 	})
-	if err != nil || len(paths) == 0 {
-		return "", false
+	if err != nil {
+		r.PushToast("无法打开项目目录选择器：" + err.Error())
+		return
+	}
+	if len(paths) == 0 {
+		return
 	}
 	chosen := paths[0]
 	if r.Store.Snapshot().Context.Mode == "remote" {
 		if _, err := r.Client.RunFileCommand(context.Background(), "share-project", "write", chosen); err != nil {
 			r.PushToast("共享项目到远程环境失败：" + err.Error())
-			return "", false
+			return
 		}
 		r.PushToast("已将本机项目挂载到远程环境")
 		r.Store.TriggerRefresh()
-		return chosen, true
+		if afterApprove != nil {
+			afterApprove(chosen)
+		}
+		return
 	}
-	if err := r.Client.PostJSON(context.Background(), "/api/projects/open", map[string]any{
-		"workspace": chosen,
-		"add":       true,
-		"activate":  true,
-	}, nil); err != nil {
-		r.PushToast(err.Error())
-		return "", false
-	}
-	r.Store.TriggerRefresh()
-	return chosen, true
+	r.openProject(projectOpenRequest{Workspace: chosen, Add: true, Activate: true}, afterApprove)
 }
 
 func (r *RootView) activateProject(workspace string, add bool) {
-	if err := r.Client.PostJSON(context.Background(), "/api/projects/open", map[string]any{
-		"workspace": workspace,
-		"add":       add,
-		"activate":  true,
-	}, nil); err != nil {
-		r.PushToast(err.Error())
-	} else {
-		r.Store.TriggerRefresh()
-	}
+	r.openProject(projectOpenRequest{Workspace: workspace, Add: add, Activate: true}, nil)
 }
 
 func (r *RootView) openOrSaveProject(path, workspace string) {

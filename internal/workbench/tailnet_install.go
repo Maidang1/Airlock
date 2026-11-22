@@ -17,6 +17,11 @@ import (
 const tailnetInstallScript = `set -eu; tmp=$(mktemp /tmp/cage-tailnet.XXXXXX); stage=; trap 'rm -f "$tmp"; if test -n "$stage"; then sudo rm -f "$stage"; fi' EXIT; cat > "$tmp"; stage=$(sudo mktemp /usr/local/bin/.cage-tailnet.XXXXXX); sudo install -m 0755 "$tmp" "$stage"; sudo mv -f "$stage" /usr/local/bin/cage-tailnet; printf 'cage-browser ALL=(cage) NOPASSWD: /usr/local/bin/cage-tailnet\n' | sudo tee /etc/sudoers.d/cage-tailnet >/dev/null; sudo chmod 0440 /etc/sudoers.d/cage-tailnet`
 
 func (s *Server) refreshInstalledTailnet() error {
+	if s.microGuest != nil {
+		// The MicroVM image owns all guest tooling; nothing can be refreshed
+		// in-guest, and the cage-tailnet helper is not part of the image.
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), 15*time.Second)
 	defer cancel()
 	installed, err := s.guest(ctx, "if test -x /usr/local/bin/cage-tailnet; then printf installed; fi")
@@ -32,6 +37,9 @@ func (s *Server) refreshInstalledTailnet() error {
 func (s *Server) installTailnet() error {
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		return errTailnetNativeInstall
+	}
+	if s.microGuest != nil {
+		return errTailnetMicroVMImage
 	}
 	if !s.vmRunning() {
 		return errors.New("请先启动 Cage 环境")

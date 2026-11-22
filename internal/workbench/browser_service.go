@@ -187,6 +187,10 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 				input.Workspace = project.Path
 				input.ProjectID = project.ID
 				input.ProjectGrant = project.Grant
+			} else if s.microGuest != nil {
+				// MicroVM shares projects under /workspace/<project-id>;
+				// the editor launcher and the PTY agree on that path.
+				input.Workspace = microVMEditorWorkspace(s, workspace)
 			}
 		}
 		body, _ = json.Marshal(input)

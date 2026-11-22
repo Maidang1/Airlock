@@ -46,22 +46,37 @@ func (s *Server) promoteMobileConversation(ctx context.Context, id string) error
 			return err
 		}
 		args := mobileIdentityCommand(prefix, []string{"--cage-verify", "--setting-sources", "user", "--resume", record.CLIID})
-		// Match the login environment and project of the original mobile turn.
-		body := "exec 1>&3 3>&-; cd -- " + shellescape.Quote(guestPath(record.Workspace)) + " && exec " + shellescape.QuoteCommand(args)
-		command := "exec /bin/bash -c " + shellescape.Quote("exec 3>&1 1>&2; exec /bin/bash -lc "+shellescape.Quote(body))
-		check, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		cmd := s.sshCommand(check, "-T", s.sshTarget(), "--", command)
-		cmd.Stderr = io.Discard
-		cmd.WaitDelay = 2 * time.Second
-		out, err := cmd.Output()
 		var result struct {
 			Config string `json:"config"`
 		}
-		if err != nil || len(out) > 4096 || json.Unmarshal(out, &result) != nil || !strings.HasPrefix(result.Config, "/") {
-			return errors.New("无法验证本会话原先使用的账号与上游，请检查原配置后重试")
+		if s.microGuest != nil {
+			// Match the login environment and project of the original mobile
+			// turn; the PTY merges stderr, so banner noise stays discarded.
+			_, guest := microVMProjectPath(record.Workspace)
+			body := "exec 1>&3 3>&-; cd -- " + shellescape.Quote(guest) + " && exec " + shellescape.QuoteCommand(args)
+			script := "exec /bin/bash -c " + shellescape.Quote("exec 3>&1 1>/dev/null 2>/dev/null; exec /bin/bash -lc "+shellescape.Quote(body))
+			check, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			out, err := s.microVMGuestCommandLimit(check, script, 8<<10)
+			if err != nil || len(out) > 4096 || json.Unmarshal(out, &result) != nil || !strings.HasPrefix(result.Config, "/") {
+				return errors.New("无法验证本会话原先使用的账号与上游，请检查原配置后重试")
+			}
+			config = result.Config
+		} else {
+			// Match the login environment and project of the original mobile turn.
+			body := "exec 1>&3 3>&-; cd -- " + shellescape.Quote(guestPath(record.Workspace)) + " && exec " + shellescape.QuoteCommand(args)
+			command := "exec /bin/bash -c " + shellescape.Quote("exec 3>&1 1>&2; exec /bin/bash -lc "+shellescape.Quote(body))
+			check, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			cmd := s.sshCommand(check, "-T", s.sshTarget(), "--", command)
+			cmd.Stderr = io.Discard
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
+			if err != nil || len(out) > 4096 || json.Unmarshal(out, &result) != nil || !strings.HasPrefix(result.Config, "/") {
+				return errors.New("无法验证本会话原先使用的账号与上游，请检查原配置后重试")
+			}
+			config = result.Config
 		}
-		config = result.Config
 	}
 	s.account.mu.Lock()
 	defer s.account.mu.Unlock()
@@ -80,7 +95,11 @@ func (s *Server) promoteMobileConversation(ctx context.Context, id string) error
 	}
 	record.LegacyTurns = append([]mobileTurn(nil), record.Turns...)
 	record.Terminal, record.Account, record.Launcher = true, selection, launcher
-	record.GuestConfig, record.GuestWorkspace = config, guestPath(record.Workspace)
+	guestWorkspace := guestPath(record.Workspace)
+	if s.microGuest != nil {
+		_, guestWorkspace = microVMProjectPath(record.Workspace)
+	}
+	record.GuestConfig, record.GuestWorkspace = config, guestWorkspace
 	record.changed()
 	return writePrivate(mobileRecordPath(s.profile, id), record)
 }

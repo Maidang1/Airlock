@@ -557,3 +557,43 @@ func TestStoreTerminalsArrayDecodingAndLocalMutations(t *testing.T) {
 		t.Fatalf("unexpected terminals after RemoveTerminal: %+v", afterRemove)
 	}
 }
+
+func TestStatusViewProjectShareErrors(t *testing.T) {
+	var status StatusView
+	err := json.Unmarshal([]byte(`{"project_errors":[
+		{"path":"/projects/demo","message":"approval required","recovery":"project-approval"},
+		{"path":"/projects/other","message":"mount unavailable"}
+	]}`), &status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.ProjectErrors) != 2 ||
+		status.ProjectErrors[0] != (ProjectShareError{Path: "/projects/demo", Message: "approval required", Recovery: "project-approval"}) ||
+		status.ProjectErrors[1] != (ProjectShareError{Path: "/projects/other", Message: "mount unavailable"}) {
+		t.Fatalf("decoded project errors = %+v", status.ProjectErrors)
+	}
+}
+
+func TestHTTPErrorPreservesRecoveryHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Cage-Recovery", "project-approval-ended")
+		http.Error(w, "project approval ended", http.StatusConflict)
+	}))
+	defer srv.Close()
+
+	client := NewControllerClient(ClientOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "config.json"),
+		TestEntryFn: func(context.Context) (DesktopResult, error) {
+			return DesktopResult{Status: "ready", URL: srv.URL}, nil
+		},
+	})
+	if err := client.Bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err := client.PostJSON(context.Background(), "/api/macos/project-approval", nil, nil)
+	httpErr, ok := err.(*HTTPError)
+	if !ok || httpErr.StatusCode != http.StatusConflict ||
+		httpErr.Recovery != "project-approval-ended" || httpErr.Message != "project approval ended" {
+		t.Fatalf("expected HTTP 409 with recovery header, got %#v", err)
+	}
+}

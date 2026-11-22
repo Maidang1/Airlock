@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
@@ -26,6 +27,42 @@ func (s *Server) diagnosticStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonReply(w, info)
+}
+
+// microVMConsoleGuestLog returns the tail of the host-side MicroVM boot
+// console, bounded to the same 48 KiB / 150 lines the journal path collects.
+func microVMConsoleGuestLog(profile string) ([]byte, error) {
+	f, err := os.Open(filepath.Join(profile, "microvm-console.log"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	const limit = 48 << 10
+	offset := int64(0)
+	if info.Size() > limit {
+		offset = info.Size() - limit
+	}
+	data := make([]byte, limit)
+	n, err := f.ReadAt(data, offset)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	data = data[:n]
+	if offset > 0 {
+		// Start at a line boundary instead of a truncated prefix.
+		if at := bytes.IndexByte(data, '\n'); at >= 0 && at+1 < len(data) {
+			data = data[at+1:]
+		}
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) > 150 {
+		lines = lines[len(lines)-150:]
+	}
+	return []byte(strings.Join(lines, "\n")), nil
 }
 func (s *Server) diagnosticEvent(w http.ResponseWriter, r *http.Request) {
 	s.diagnosticRateMu.Lock()
@@ -75,6 +112,10 @@ func (s *Server) diagnosticExport(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if s.macosGuest != nil || s.windowsGuest != nil {
 			guest, err = s.nativeGuestDiagnostics(ctx)
+		} else if s.microGuest != nil {
+			// The MicroVM guest runs no journal; its boot console is captured
+			// on the host next to the profile.
+			guest, err = microVMConsoleGuestLog(s.profile)
 		} else {
 			guest, err = s.guest(ctx, `sudo python3 - <<'CAGE_DIAGNOSTIC_JOURNAL'
 import subprocess, sys
@@ -89,6 +130,8 @@ CAGE_DIAGNOSTIC_JOURNAL`)
 		if err != nil {
 			guest = nil
 			guestState = "guest collection failed"
+		} else if s.microGuest != nil {
+			guestState = "microvm console log: last 150 lines (max 48 KiB)"
 		} else {
 			guestState = "collected last 150 service lines (max 48 KiB)"
 		}

@@ -311,7 +311,10 @@ func projectShareOptions(cache bool) string {
 // files, so that changes made on the host are visible at once. A file some
 // process holds open keeps its cached attributes until they expire.
 func (s *Server) refreshProjectFiles(w http.ResponseWriter, r *http.Request) {
-	if s.windowsGuest != nil || s.macosGuest != nil {
+	// The MicroVM shares mount with cache=no and no extended kernel
+	// timeouts, so project reads travel to the host on every access, like
+	// the native guests; there is nothing to drop.
+	if s.windowsGuest != nil || s.macosGuest != nil || s.microGuest != nil {
 		http.Error(w, "此环境的项目文件始终直接读取，无需刷新", 409)
 		return
 	}

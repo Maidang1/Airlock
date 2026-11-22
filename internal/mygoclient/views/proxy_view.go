@@ -319,7 +319,7 @@ func (r *RootView) renderProxySourcesAndImport(c *ui.Context, pal Palette, snap 
 		jobErr = snap.Status.Job.Error
 	}
 
-	hasBanners := !px.CoreAvailable ||
+	hasBanners := (snap.ProxyLoaded && !px.CoreAvailable) ||
 		px.RouteError != "" ||
 		(snap.LastError != "" && len(px.Sources) == 0) ||
 		errMsg != "" ||
@@ -329,7 +329,7 @@ func (r *RootView) renderProxySourcesAndImport(c *ui.Context, pal Palette, snap 
 	needImportForm := len(px.Sources) == 0 || showImport
 
 	renderBanners := func() {
-		if !px.CoreAvailable {
+		if snap.ProxyLoaded && !px.CoreAvailable {
 			ErrorBanner(c, pal, "未检测到内置代理核心二进制（mihomo），请先准备构建资源。")
 		}
 		if px.RouteError != "" {

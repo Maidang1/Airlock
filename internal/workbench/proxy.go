@@ -413,7 +413,10 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 			return err
 		}
 		s.publishGate(state)
-		if paused {
+		if paused || s.macSetupPending() {
+			if s.macSetupPending() {
+				s.setMessage("节点已应用；完成首次系统权限设置后再进行外网检查")
+			}
 			return nil
 		}
 		s.setMessage("节点已应用，正在重新检查环境出口…")

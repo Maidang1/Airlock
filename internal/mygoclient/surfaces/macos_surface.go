@@ -79,6 +79,26 @@ func MapPointPixels(fitRect ui.Rect, px, py float32, imgW, imgH int) (int, int, 
 	return gx, gy, true
 }
 
+const (
+	macLoginLogicalWidth  = 1024
+	macLoginLogicalHeight = 640
+)
+
+// MapLoginPoint maps a local pointer position into the maclogin backend's
+// 1024x640 logical coordinate space, respecting optional crop region [x, y, w, h].
+func MapLoginPoint(fitRect ui.Rect, px, py float32, region []int) (int, int, bool) {
+	if len(region) >= 4 && region[2] > 0 && region[3] > 0 {
+		rx, ry, ok := MapPointPixels(fitRect, px, py, region[2], region[3])
+		if !ok {
+			return 0, 0, false
+		}
+		gx := clampInt(region[0]+rx, 0, macLoginLogicalWidth-1)
+		gy := clampInt(region[1]+ry, 0, macLoginLogicalHeight-1)
+		return gx, gy, true
+	}
+	return MapPointPixels(fitRect, px, py, macLoginLogicalWidth, macLoginLogicalHeight)
+}
+
 // MacOSIMETextClient implements ui.TextInputClient for native CJK/dead-key IME input
 // over a macOS guest surface.
 type MacOSIMETextClient struct {
@@ -881,6 +901,7 @@ type MacOSLoginSurface struct {
 	session       string
 	bitmap        *ui.Bitmap
 	imgW, imgH    int
+	region        []int
 	geometry      string
 	administrator string
 	recovery      string
@@ -898,6 +919,20 @@ func NewMacOSLoginSurface(client *core.ControllerClient, endpoint, maintenance s
 	}
 }
 
+// IsActive reports whether the login snapshot session is actively streaming.
+func (s *MacOSLoginSurface) IsActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active && !s.closed
+}
+
+// HasFrame reports whether at least one decoded frame is currently available.
+func (s *MacOSLoginSurface) HasFrame() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bitmap != nil
+}
+
 func (s *MacOSLoginSurface) Open(parent context.Context) error {
 	s.Stop()
 	ctx, cancel := context.WithCancel(parent)
@@ -906,7 +941,13 @@ func (s *MacOSLoginSurface) Open(parent context.Context) error {
 	s.active = true
 	s.closed = false
 	s.lastError = ""
+	s.bitmap = nil
+	s.imgW, s.imgH = 0, 0
+	s.region = nil
 	s.mu.Unlock()
+	if s.invalidate != nil {
+		s.invalidate()
+	}
 
 	reply, err := s.post(ctx, map[string]any{
 		"action":      "open",
@@ -924,6 +965,21 @@ func (s *MacOSLoginSurface) Open(parent context.Context) error {
 		return err
 	}
 	s.applyReply(reply)
+	if reply.Closed || reply.Session == "" {
+		s.mu.Lock()
+		s.active = false
+		s.closed = reply.Closed
+		if s.lastError == "" {
+			s.lastError = "未能建立 macOS 登录画面会话"
+		}
+		msg := s.lastError
+		s.mu.Unlock()
+		cancel()
+		if s.invalidate != nil {
+			s.invalidate()
+		}
+		return errors.New(msg)
+	}
 	go s.pollFrames(ctx)
 	return nil
 }
@@ -936,6 +992,9 @@ func (s *MacOSLoginSurface) Stop() {
 	s.cancel = nil
 	s.active = false
 	s.session = ""
+	s.bitmap = nil
+	s.imgW, s.imgH = 0, 0
+	s.region = nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -1034,8 +1093,12 @@ func (s *MacOSLoginSurface) applyReply(reply struct {
 }) {
 	var bmp *ui.Bitmap
 	var w, h int
+	var decodeErr error
 	if len(reply.Image) > 0 {
-		if decoded, err := ui.DecodeBitmap(reply.Image); err == nil {
+		decoded, err := ui.DecodeBitmap(reply.Image)
+		if err != nil {
+			decodeErr = err
+		} else {
 			bmp = decoded
 			fw, fh := ui.ImageSize(decoded)
 			w, h = int(fw), int(fh)
@@ -1048,10 +1111,12 @@ func (s *MacOSLoginSurface) applyReply(reply struct {
 	if reply.Geometry != "" {
 		s.geometry = reply.Geometry
 	}
-	if len(reply.Region) >= 4 {
-		if reply.Region[2] > 0 && reply.Region[3] > 0 {
-			w, h = reply.Region[2], reply.Region[3]
-		}
+	if len(reply.Region) >= 4 && reply.Region[2] > 0 && reply.Region[3] > 0 {
+		s.region = append([]int(nil), reply.Region[:4]...)
+		w, h = reply.Region[2], reply.Region[3]
+	} else if bmp != nil && len(reply.Region) == 0 {
+		// Preserve existing session region unless server explicitly omitted it while streaming full frames;
+		// Open() and Stop() already reset s.region between sessions.
 	}
 	if bmp != nil {
 		s.bitmap = bmp
@@ -1060,6 +1125,9 @@ func (s *MacOSLoginSurface) applyReply(reply struct {
 		}
 	}
 	s.closed = reply.Closed
+	if reply.Closed {
+		s.active = false
+	}
 	if reply.Administrator != "" {
 		s.administrator = reply.Administrator
 	}
@@ -1068,6 +1136,10 @@ func (s *MacOSLoginSurface) applyReply(reply struct {
 	}
 	if reply.Error != "" {
 		s.lastError = reply.Error
+	} else if decodeErr != nil {
+		s.lastError = "画面解码失败：" + decodeErr.Error()
+	} else if bmp != nil {
+		s.lastError = ""
 	}
 	s.mu.Unlock()
 	if s.invalidate != nil {
@@ -1076,6 +1148,59 @@ func (s *MacOSLoginSurface) applyReply(reply struct {
 }
 
 func (s *MacOSLoginSurface) pollFrames(ctx context.Context) {
+	consecutiveErrs := 0
+	fetchOnce := func() bool {
+		s.mu.Lock()
+		sess := s.session
+		active := s.active && !s.closed
+		s.mu.Unlock()
+		if !active || sess == "" {
+			return true
+		}
+		cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		reply, err := s.post(cctx, map[string]any{
+			"action":      "frame",
+			"session":     sess,
+			"maintenance": s.maintenance,
+		})
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return true
+			}
+			consecutiveErrs++
+			terminal := false
+			var httpErr *core.HTTPError
+			if errors.As(err, &httpErr) {
+				switch httpErr.StatusCode {
+				case 403, 404, 409, 410:
+					terminal = true
+				}
+			}
+			stop := terminal || consecutiveErrs >= 5
+			s.mu.Lock()
+			s.lastError = err.Error()
+			if stop {
+				s.active = false
+				if terminal {
+					s.bitmap = nil
+					s.imgW, s.imgH = 0, 0
+				}
+			}
+			s.mu.Unlock()
+			if s.invalidate != nil {
+				s.invalidate()
+			}
+			return stop
+		}
+		consecutiveErrs = 0
+		s.applyReply(reply)
+		return reply.Closed
+	}
+
+	if fetchOnce() {
+		return
+	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -1083,25 +1208,7 @@ func (s *MacOSLoginSurface) pollFrames(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.mu.Lock()
-			sess := s.session
-			active := s.active && !s.closed
-			s.mu.Unlock()
-			if !active || sess == "" {
-				return
-			}
-			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			reply, err := s.post(cctx, map[string]any{
-				"action":      "frame",
-				"session":     sess,
-				"maintenance": s.maintenance,
-			})
-			cancel()
-			if err != nil {
-				continue
-			}
-			s.applyReply(reply)
-			if reply.Closed {
+			if fetchOnce() {
 				return
 			}
 		}
@@ -1114,12 +1221,48 @@ func (s *MacOSLoginSurface) View(c *ui.Context) ui.Element {
 	imgW, imgH := s.imgW, s.imgH
 	sess := s.session
 	geom := s.geometry
+	active := s.active
+	closed := s.closed
+	lastErr := s.lastError
+	var region []int
+	if len(s.region) >= 4 {
+		region = append([]int(nil), s.region[:4]...)
+	}
 	s.mu.Unlock()
 
 	if bmp == nil {
-		return ui.Column(c).Fill().Center().Background(ui.Hex("#f3f4f6")).Children(func() {
-			ui.Spinner(c)
-			ui.Text(c, "正在加载 macOS 登录画面…").Margin(8, 0, 0, 0).TextColor(ui.Hex("#6b7280"))
+		th := ui.LightTheme()
+		if c != nil && c.Theme() != nil {
+			th = c.Theme()
+		}
+		if active && !closed {
+			return ui.Column(c).Fill().Center().Padding(20).Gap(8).Background(th.Surface).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, "正在加载 macOS 登录画面…").TextColor(th.TextMuted)
+				if lastErr != "" {
+					ui.Text(c, lastErr).FontSize(12).TextColor(th.Danger)
+				}
+			})
+		}
+		msg := lastErr
+		if msg == "" {
+			if closed {
+				msg = "macOS 登录画面会话已关闭"
+			} else {
+				msg = "macOS 登录画面尚未连接"
+			}
+		}
+		textColor := th.TextMuted
+		if lastErr != "" {
+			textColor = th.Danger
+		}
+		return ui.Column(c).Fill().Center().Padding(20).Gap(10).Background(th.Surface).Children(func() {
+			ui.Text(c, msg).TextColor(textColor)
+			if ui.Button(c, "重新连接画面").Clicked() {
+				go func() {
+					_ = s.Open(context.Background())
+				}()
+			}
 		})
 	}
 
@@ -1131,7 +1274,7 @@ func (s *MacOSLoginSurface) View(c *ui.Context) ui.Element {
 
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			gx, gy, ok := MapPointPixels(fit, ev.X, ev.Y, imgW, imgH)
+			gx, gy, ok := MapLoginPoint(fit, ev.X, ev.Y, region)
 			if !ok {
 				return false
 			}
@@ -1152,11 +1295,12 @@ func (s *MacOSLoginSurface) View(c *ui.Context) ui.Element {
 			}()
 			return true
 		case ui.InputScroll:
-			gx, gy, ok := MapPointPixels(fit, ev.X, ev.Y, imgW, imgH)
+			gx, gy, ok := MapLoginPoint(fit, ev.X, ev.Y, region)
 			if !ok {
 				return false
 			}
-			dx, dy := int(-ev.DX), int(-ev.DY)
+			dx := clampInt(int(-ev.DX), -512, 512)
+			dy := clampInt(int(-ev.DY), -512, 512)
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 				defer cancel()

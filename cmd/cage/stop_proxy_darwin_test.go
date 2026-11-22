@@ -26,8 +26,10 @@ func TestStopProxyLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(profile) })
-			// A stopped Lima instance exercises the real CLI dispatch and stop
-			// path without booting a VM or accessing the user's profile.
+			// A profile without a running guest exercises the real CLI dispatch
+			// and stop path without booting a VM or accessing the user's
+			// profile. Since the Lima removal, stop is profile-scoped and takes
+			// no instance-name argument.
 			instance := filepath.Join(profile, "state", "lima", "restart-test")
 			proxy := filepath.Join(profile, "proxy")
 			bin := filepath.Join(profile, "bin")
@@ -50,7 +52,6 @@ func TestStopProxyLifecycle(t *testing.T) {
 			if keepProxy {
 				args = append(args, "--keep-proxy")
 			}
-			args = append(args, "restart-test")
 			cmd := exec.Command(os.Args[0], args...)
 			config := filepath.Join(profile, "config.json")
 			cmd.Env = append(os.Environ(), "CAGE_TEST_STOP_PROXY=1", cage.ConfigEnv+"="+config, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))

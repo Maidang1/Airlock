@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/paths"
@@ -76,6 +77,21 @@ func TestResolveHerdrWorkdirAuthorizesSharedProjectsOnly(t *testing.T) {
 	got, err = s.resolveHerdrWorkdir(macRoot + "/pkg")
 	if err != nil || got != resolvedSub {
 		t.Fatalf("resolveHerdrWorkdir(macOS guest sub) = %q err=%v", got, err)
+	}
+
+	// MicroVM guest share path mapping.
+	s.microGuest = &microVMRuntime{}
+	_, microRoot := microVMProjectPath(resolvedProject)
+	got, err = s.resolveHerdrWorkdir(microRoot)
+	if err != nil || got != resolvedProject {
+		t.Fatalf("resolveHerdrWorkdir(microvm guest root) = %q err=%v", got, err)
+	}
+	got, err = s.resolveHerdrWorkdir(microRoot + "/pkg")
+	if err != nil || got != resolvedSub {
+		t.Fatalf("resolveHerdrWorkdir(microvm guest sub) = %q err=%v", got, err)
+	}
+	if _, err := s.resolveHerdrWorkdir(microRoot + "/../secret"); err == nil {
+		t.Fatal("expected microvm traversal path to be rejected")
 	}
 }
 
@@ -170,4 +186,36 @@ func TestHerdrBridgeToggleAndRoutes(t *testing.T) {
 func jsonNumberToString(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// keepTunnel on a MicroVM runtime reports an honest stopped state while the
+// guest is down and never claims the vsock relay is connected.
+func TestHerdrBridgeMicroVMTunnelReportsStoppedGuest(t *testing.T) {
+	s := testServer(t)
+	s.microGuest = &microVMRuntime{}
+	rt := &herdrBridgeRuntime{hostPort: 18520}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rt.keepTunnel(ctx, s)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rt.mu.Lock()
+		connected, msg := rt.tunnelConnected, rt.tunnelError
+		rt.mu.Unlock()
+		if !connected && msg == "客机未运行" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("keepTunnel never reported the stopped guest honestly: connected=%v msg=%q", connected, msg)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	rt.mu.Lock()
+	connected := rt.tunnelConnected
+	rt.mu.Unlock()
+	if connected {
+		t.Fatal("tunnel must never report connected while the guest is down")
+	}
 }

@@ -19,6 +19,18 @@ func (s *Server) tailnet(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		action = "status"
 	}
+	if s.microGuest != nil {
+		// The development image carries no cage-tailnet helper: report the
+		// panel honestly instead of failing every action through the removed
+		// SSH transport or the untouched browser control service.
+		if action == "status" {
+			jsonReply(w, map[string]any{"installed": false, "connected": false, "backend": "microvm-image", "supported": false,
+				"notice": "MicroVM 开发镜像尚未内置 Tailscale；私网组网将随镜像构建接入。项目共享与出口策略不受影响。"})
+			return
+		}
+		http.Error(w, errTailnetMicroVMImage.Error(), http.StatusConflict)
+		return
+	}
 	if action == "install" {
 		var input struct{}
 		if !readJSON(w, r, &input) {
@@ -92,3 +104,7 @@ func (s *Server) tailnet(w http.ResponseWriter, r *http.Request) {
 }
 
 var errTailnetNativeInstall = errors.New("请在设置中更新环境组件，Tailscale 随客机组件一同安装")
+
+// The MicroVM root filesystem is a read-only host-built image with no
+// cage-tailnet helper; installing into it at runtime is impossible.
+var errTailnetMicroVMImage = errors.New("MicroVM 开发镜像尚未内置 Tailscale；需要通过 make microvm-image 将其加入镜像构建后启用。")

@@ -177,7 +177,9 @@ func (s *Server) recoverClaudePending(ctx context.Context, id string, force bool
 }
 
 func (s *Server) pollClaudeAccounts(list claudeAccountList) {
-	if s.microGuest != nil {
+	if !s.microVMClaudeKitCachedOK() {
+		// A MicroVM whose kit state is unknown or missing must not be probed
+		// from the background; its panel GET decides and caches the state.
 		return
 	}
 	s.mu.Lock()

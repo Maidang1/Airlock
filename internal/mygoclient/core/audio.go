@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"math"
 	"sync"
@@ -270,6 +271,20 @@ func (a *AudioStream) readLoop(ctx context.Context, dec *PCMDecoder) {
 			msgType, data, err := ws.ReadMessage()
 			if err != nil {
 				break
+			}
+			if msgType == websocket.TextMessage {
+				// Servers lead with the format line and follow it with an
+				// explicit answer when the guest cannot offer sound at all.
+				// Treat that as terminal instead of redialing on the interval.
+				var status struct {
+					Available *bool  `json:"available"`
+					Reason    string `json:"reason"`
+				}
+				if json.Unmarshal(data, &status) == nil && status.Available != nil && !*status.Available {
+					stopWatch()
+					_ = ws.Close()
+					return
+				}
 			}
 			if msgType == websocket.BinaryMessage && len(data) > 0 {
 				dec.WritePCM16LE(data)

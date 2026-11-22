@@ -21,6 +21,9 @@ type Runner struct {
 	// Command must bind the supplied context to the guest process and select the
 	// authorized project and CLI profile. Args never contain the user's prompt.
 	Command func(context.Context, string, []string) (*exec.Cmd, error)
+	// Process is the transport-neutral alternative to Command, used when set.
+	// It receives the same arguments and must satisfy the same contract.
+	Process func(context.Context, string, []string) (Process, error)
 	// Approve returns a decision for this specific call. It must return when
 	// its context is cancelled. Nil selects unattended permission denial.
 	Approve func(context.Context, PermissionRequest) bool
@@ -28,6 +31,55 @@ type Runner struct {
 	// decoded prompt to Claude's stdin, then monitors this pipe for disconnect.
 	SupervisedStdin bool
 	OnTools         func([]ToolActivity)
+}
+
+// Process is the guest CLI process surface Run consumes, for transports that
+// cannot provide an *exec.Cmd — a vsock PTY owned by the host process instead
+// of an SSH child. Callers drive it in the same order as the exec.Cmd fields
+// it replaces; Attach owns stdout/stderr wiring and stderr stays discarded.
+type Process interface {
+	StdinPipe() (io.WriteCloser, error)
+	SetStdin(io.Reader)
+	Attach(stdout, stderr io.Writer) error
+	Start() error
+	Wait() error
+}
+
+// execProcess adapts the SSH child to the Process contract.
+type execProcess struct{ cmd *exec.Cmd }
+
+func (p execProcess) StdinPipe() (io.WriteCloser, error) { return p.cmd.StdinPipe() }
+func (p execProcess) SetStdin(r io.Reader)               { p.cmd.Stdin = r }
+func (p execProcess) Attach(stdout, stderr io.Writer) error {
+	p.cmd.Stdout = stdout
+	p.cmd.Stderr = stderr
+	p.cmd.WaitDelay = 2 * time.Second
+	return nil
+}
+func (p execProcess) Start() error { return p.cmd.Start() }
+func (p execProcess) Wait() error  { return p.cmd.Wait() }
+
+// openProcess resolves the configured transport into one process handle. A nil
+// process or command is a configuration error, not a guest failure.
+func (r Runner) openProcess(ctx context.Context, workspace string, args []string) (Process, error) {
+	if r.Process != nil {
+		process, err := r.Process(ctx, workspace, args)
+		if err != nil {
+			return nil, err
+		}
+		if process == nil {
+			return nil, errors.New("无法准备 Claude Code 客机命令")
+		}
+		return process, nil
+	}
+	cmd, err := r.Command(ctx, workspace, args)
+	if err != nil {
+		return nil, err
+	}
+	if cmd == nil {
+		return nil, errors.New("无法准备 Claude Code 客机命令")
+	}
+	return execProcess{cmd}, nil
 }
 
 type Turn struct {
@@ -59,7 +111,7 @@ const (
 // process exit complete a turn. A caller must not retry an ambiguous failure
 // automatically: the CLI can persist the user's message before emitting its result.
 func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result, error) {
-	if r.Command == nil {
+	if r.Command == nil && r.Process == nil {
 		return Result{}, errors.New("尚未配置 Cage 客机 Claude Code 命令")
 	}
 	if turn.Workspace == "" || !sessionIDPattern.MatchString(turn.SessionID) {
@@ -91,30 +143,29 @@ func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := r.Command(runCtx, turn.Workspace, args)
+	handle, err := r.openProcess(runCtx, turn.Workspace, args)
 	if err != nil {
 		return Result{}, err
 	}
-	if cmd == nil {
-		return Result{}, errors.New("无法准备 Claude Code 客机命令")
-	}
 	var input io.WriteCloser
 	if r.SupervisedStdin || r.Approve != nil {
-		input, err = cmd.StdinPipe()
+		input, err = handle.StdinPipe()
 		if err != nil {
 			return Result{}, errors.New("无法准备 Claude Code 客机输入")
 		}
 		defer input.Close()
 	} else {
-		cmd.Stdin = strings.NewReader(turn.Prompt)
+		handle.SetStdin(strings.NewReader(turn.Prompt))
 	}
 	reader, writer := io.Pipe()
-	cmd.Stdout = writer
 	// Raw stderr and system/tool events can contain account details, environment
 	// paths and tool arguments. Only selected display fields enter the mobile protocol.
-	cmd.Stderr = io.Discard
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	if err := handle.Attach(writer, io.Discard); err != nil {
+		_ = reader.Close()
+		_ = writer.Close()
+		return Result{}, errors.New("无法准备 Claude Code 客机输出")
+	}
+	if err := handle.Start(); err != nil {
 		_ = reader.Close()
 		_ = writer.Close()
 		if err := ctx.Err(); err != nil {
@@ -128,7 +179,7 @@ func (r Runner) Run(ctx context.Context, turn Turn, onText func(string)) (Result
 	}
 	done := make(chan error, 1)
 	go func() {
-		err := cmd.Wait()
+		err := handle.Wait()
 		_ = writer.Close()
 		done <- err
 	}()

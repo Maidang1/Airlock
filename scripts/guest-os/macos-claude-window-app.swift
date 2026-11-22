@@ -10,6 +10,7 @@ private let requirement = #"anchor apple generic and identifier "com.anthropic.c
 struct Request: Decodable {
     var action: String
     var surface, url, login: String?
+    var incognito: Bool?
     var window: UInt32?
     var pid: Int32?
     var x, y, delta: Double?
@@ -350,6 +351,10 @@ private func handle(_ input: Request, inputSession: MacWindowInputSession) async
     case "finish-login":
         guard browser, let token = input.login else { throw Failure(8, "invalid_login") }
         MacChromeWindow.shared.finish(token)
+        return ["ok": true]
+    case "close-incognito":
+        guard browser else { throw Failure(8, "invalid_surface") }
+        MacChromeWindow.shared.closeIncognito()
         return ["ok": true]
     case "launch":
         if browser { try MacChromeWindow.shared.launch(input); return ["ok": true] }

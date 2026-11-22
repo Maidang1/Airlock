@@ -20,6 +20,10 @@ type clipboardHello struct {
 	Formats     []string `json:"formats"`
 	Available   bool     `json:"available"`
 	FileRelease bool     `json:"file_release,omitempty"`
+	// Unavailable is a terminal answer from guests whose image lacks the
+	// capability (MicroVM without xclip). Reason carries the actionable text.
+	Unavailable bool   `json:"unavailable,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 type clipboardPayload struct {
@@ -42,16 +46,17 @@ type ClipboardSync struct {
 	client       *ControllerClient
 	cacheTracker *macnative.ClipboardCacheTracker
 
-	mu           sync.Mutex
-	active       bool
-	cancel       context.CancelFunc
-	ws           *websocket.Conn
-	wsMu         sync.Mutex
-	generation   uint64
-	lastCount    int
-	serial       int
-	guestReady   bool
-	guestFormats []string
+	mu               sync.Mutex
+	active           bool
+	cancel           context.CancelFunc
+	ws               *websocket.Conn
+	wsMu             sync.Mutex
+	generation       uint64
+	lastCount        int
+	serial           int
+	guestReady       bool
+	guestFormats     []string
+	guestUnavailable bool
 }
 
 func NewClipboardSync(client *ControllerClient) *ClipboardSync {
@@ -79,6 +84,7 @@ func (s *ClipboardSync) EnsureRunning(parent context.Context, shouldRun bool) {
 		s.cancel = nil
 		s.active = false
 		s.guestReady = false
+		s.guestUnavailable = false
 		s.mu.Unlock()
 		if cancel != nil {
 			cancel()
@@ -88,6 +94,7 @@ func (s *ClipboardSync) EnsureRunning(parent context.Context, shouldRun bool) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
 	s.active = true
+	s.guestUnavailable = false
 	s.lastCount = macnative.PasteboardChangeCount()
 	s.mu.Unlock()
 
@@ -122,6 +129,7 @@ func (s *ClipboardSync) loop(ctx context.Context) {
 		s.mu.Lock()
 		s.ws = ws
 		s.guestReady = false
+		s.guestUnavailable = false
 		s.lastCount = macnative.PasteboardChangeCount()
 		s.mu.Unlock()
 
@@ -147,7 +155,13 @@ func (s *ClipboardSync) loop(ctx context.Context) {
 			s.ws = nil
 			s.guestReady = false
 		}
+		// A guest whose image honestly lacks clipboard support ends the loop:
+		// reconnecting on the interval would only reproduce the same answer.
+		unavailable := s.guestUnavailable
 		s.mu.Unlock()
+		if unavailable {
+			return
+		}
 
 		select {
 		case <-ctx.Done():
@@ -169,6 +183,7 @@ func (s *ClipboardSync) handleIncoming(ctx context.Context, ws *websocket.Conn, 
 		s.mu.Lock()
 		s.guestReady = p.Hello.Available
 		s.guestFormats = append([]string(nil), p.Hello.Formats...)
+		s.guestUnavailable = p.Hello.Unavailable
 		s.lastCount = macnative.PasteboardChangeCount()
 		s.mu.Unlock()
 	}

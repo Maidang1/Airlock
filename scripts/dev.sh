@@ -61,15 +61,33 @@ else
   codesign --force --entitlements third_party/lima/vz.entitlements --sign "${CAGE_SIGNING_IDENTITY:--}" "$res/cage"
 fi
 
-# The development profile runs its own signed helper copy.
-mkdir -p "$(dirname "$CLAUDE_CAGE_CONFIG")/bin"
+# The development profile runs its own signed helper copy alongside sibling
+# runtime resources (mihomo, licenses) expected next to os.Executable().
+helper_dir="$(dirname "$CLAUDE_CAGE_CONFIG")/bin"
+mkdir -p "$helper_dir"
 chmod 0700 "$(dirname "$CLAUDE_CAGE_CONFIG")"
-export CAGE_HELPER_BIN="$(dirname "$CLAUDE_CAGE_CONFIG")/bin/cage"
-staged_helper="$(mktemp "$(dirname "$CAGE_HELPER_BIN")/.cage-XXXXXX")"
-trap 'rm -f "$staged_helper"' EXIT
-cp _output/bin/cage "$staged_helper"
-chmod 0755 "$staged_helper"
-codesign -f --entitlements third_party/lima/vz.entitlements -s - "$staged_helper"
-mv -f "$staged_helper" "$CAGE_HELPER_BIN"
+export CAGE_HELPER_BIN="$helper_dir/cage"
+staged_tmp=""
+trap 'rm -f "$staged_tmp"' EXIT
+
+stage_helper_file() {
+  local src=$1 dst=$2
+  staged_tmp="$(mktemp "$helper_dir/.stage-XXXXXX")"
+  cp "$src" "$staged_tmp"
+  chmod 0755 "$staged_tmp"
+  if [[ $# -ge 3 && "$3" == "sign-vz" ]]; then
+    codesign -f --entitlements third_party/lima/vz.entitlements -s - "$staged_tmp"
+  fi
+  mv -f "$staged_tmp" "$dst"
+  staged_tmp=""
+}
+
+stage_helper_file _output/bin/cage "$CAGE_HELPER_BIN" sign-vz
+if [[ ! -x "$helper_dir/mihomo" ]] || ! cmp -s "$res/mihomo" "$helper_dir/mihomo"; then
+  stage_helper_file "$res/mihomo" "$helper_dir/mihomo"
+fi
+if [[ -d "$res/licenses" ]]; then
+  rsync -a --delete "$res/licenses/" "$helper_dir/licenses/"
+fi
 printf 'MicroVM images: %s\nDevelopment config: %s\nChoose shared folders with Add Project in the app.\n' "$AIRLOCK_MICROVM_IMAGE_DIR" "$CLAUDE_CAGE_CONFIG"
 exec go tool mygo dev

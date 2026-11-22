@@ -39,6 +39,11 @@ func (s *Server) initializationState() (initializationView, error) {
 		if err != nil {
 			return initializationView{}, err
 		}
+		if s.microGuest != nil {
+			// Same reasoning as the untracked branch: an incomplete legacy
+			// record cannot be completed on a bound MicroVM profile.
+			return initializationView{Required: false, Started: record.Started, Tracked: true, Prepared: s.environmentPrepared()}, nil
+		}
 		unboundMac := pending != nil && pending.System == guestos.MacOS && s.macosGuest == nil
 		return initializationView{Required: !record.Completed || s.macSetupPending() || unboundMac, Started: record.Started || unboundMac, Tracked: true, Prepared: s.environmentPrepared()}, nil
 	}
@@ -53,6 +58,11 @@ func (s *Server) initializationState() (initializationView, error) {
 	}
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		return initializationView{Required: s.macSetupPending()}, nil
+	}
+	if s.microGuest != nil {
+		// Legacy Lima installation records can never be completed after the
+		// Lima guest removal; a bound MicroVM profile needs no installation.
+		return initializationView{}, nil
 	}
 	return initializationView{Required: pending != nil || !s.environmentPrepared(), Started: pending != nil}, nil
 }

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,6 +17,12 @@ import (
 )
 
 var errGuestUpdateRequired = errors.New("环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。")
+
+// The MicroVM root filesystem is a read-only host-built image; in-guest
+// component or tool updates cannot persist. Upgrades are an image rebuild
+// (make microvm-image) plus a restart, while user data, projects and
+// configuration live on the private data disk and survive unchanged.
+var errMicroVMImageManaged = errors.New("MicroVM 的系统组件和工具由宿主机构建的镜像管理（make microvm-image），暂不支持在客机内原地更新；重建镜像并重启环境即可生效，项目目录与用户状态保留在数据盘上。")
 
 const guestConnectionSnapshot = `sudo cat /etc/claude-cage/browser-control.json; printf '\n'; cat "$HOME/.config/claude-cage/browser-password"; printf '\n'; if sudo test -f /etc/claude-cage/components.json; then sudo cat /etc/claude-cage/components.json; else printf 'null'; fi`
 
@@ -47,6 +55,10 @@ type toolVersion struct {
 func (s *Server) environmentVersions(w http.ResponseWriter, r *http.Request) {
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		s.nativeEnvironmentVersions(w, r)
+		return
+	}
+	if s.microGuest != nil {
+		s.microVMEnvironmentVersions(w, r)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -124,7 +136,86 @@ CAGE_VERSIONS`)
 	jsonReply(w, map[string]any{"vm_running": running, "busy": busy, "components": components, "controller": identity, "tools": tools, "tools_update_allowed": allowed && components.Status == "current" && !busy, "error": detail})
 }
 
+// microVMToolProbe reads the image's own toolchain over the PTY control
+// channel. Only names the build guarantees are probed; missing output stays
+// empty rather than reporting a Lima requirement the image never had.
+const microVMToolProbe = `printf 'claude\t'; claude --version 2>/dev/null | head -n 1 || true
+printf 'node\t'; node --version 2>/dev/null | head -n 1 || true
+printf 'chromium\t'; chromium --version 2>/dev/null | head -n 1 || true
+printf 'git\t'; git --version 2>/dev/null | head -n 1 || true`
+
+// microVMEnvironmentVersions reports the host-built image instead of a Lima
+// component manifest: artifact build stamps, the controller identity and,
+// while the guest runs, the tool versions the image carries. It never claims
+// update_required — the root filesystem is read-only, so updates are host-side
+// image rebuilds that keep the private data disk untouched.
+func (s *Server) microVMEnvironmentVersions(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	running := s.vmRunning()
+	artifacts := map[string]any{}
+	for _, name := range []string{"vmlinuz", "initrd.img", "rootfs.img", "data.img"} {
+		info, err := os.Stat(filepath.Join(s.microGuest.imageDir, name))
+		if err != nil {
+			continue
+		}
+		artifacts[name] = map[string]any{"bytes": info.Size(), "modified_at": info.ModTime()}
+	}
+	tools := map[string]toolVersion{}
+	detail := ""
+	if running {
+		data, err := s.microVMGuestCommand(ctx, microVMToolProbe)
+		if err != nil {
+			detail = "客机工具版本暂时无法读取，请确认环境仍在运行后重试。"
+		} else {
+			for _, line := range strings.Split(string(data), "\n") {
+				name, version, found := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+				if !found || len(version) > 200 {
+					continue
+				}
+				tools[name] = toolVersion{Current: version}
+			}
+		}
+	}
+	var proxy struct {
+		Version string `json:"version"`
+	}
+	_ = managedproxy.API(ctx, s.profile, "GET", "/version", nil, &proxy)
+	requiredProxy := ""
+	if core, err := managedproxy.CorePath(); err == nil {
+		probeCtx, done := context.WithTimeout(ctx, 2*time.Second)
+		cmd := exec.CommandContext(probeCtx, core, "-v")
+		host.HideCommandWindow(cmd)
+		b, e := cmd.Output()
+		done()
+		if e == nil {
+			fields := strings.Fields(strings.SplitN(string(b), "\n", 2)[0])
+			if len(fields) >= 3 && fields[0] == "Mihomo" {
+				requiredProxy = fields[2]
+			}
+		}
+	}
+	tools["proxy"] = toolVersion{Current: proxy.Version, Required: requiredProxy}
+	components := map[string]any{
+		"status":          "image",
+		"update_required": false,
+		"note":            "MicroVM 系统组件与工具随宿主机镜像构建（make microvm-image），客机内不可原地更新；项目目录、用户配置与状态保存在数据盘上，重建镜像后保留。",
+	}
+	s.mu.Lock()
+	busy := s.jobs.snapshot().Running
+	identity := s.identity
+	s.mu.Unlock()
+	jsonReply(w, map[string]any{"vm_running": running, "busy": busy, "components": components,
+		"controller": identity, "tools": tools, "tools_update_allowed": false, "error": detail,
+		"image": map[string]any{"directory": s.microGuest.imageDir, "artifacts": artifacts,
+			"note": "基础系统镜像由宿主机构建；数据盘 data.img 保存用户配置、项目目录与状态，重建镜像时保留。"}})
+}
+
 func (s *Server) updateEnvironment(w http.ResponseWriter, r *http.Request) {
+	if s.microGuest != nil {
+		http.Error(w, errMicroVMImageManaged.Error(), http.StatusConflict)
+		return
+	}
 	if err := s.nativeMaintenancePreflight(); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -132,6 +223,10 @@ func (s *Server) updateEnvironment(w http.ResponseWriter, r *http.Request) {
 	s.launch(w, "environment-update", s.synchronizeEnvironment)
 }
 func (s *Server) updateEnvironmentTools(w http.ResponseWriter, r *http.Request) {
+	if s.microGuest != nil {
+		http.Error(w, errMicroVMImageManaged.Error(), http.StatusConflict)
+		return
+	}
 	if err := s.nativeMaintenancePreflight(); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -142,6 +237,9 @@ func (s *Server) updateEnvironmentTools(w http.ResponseWriter, r *http.Request) 
 func (s *Server) synchronizeEnvironment() error {
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		return s.maintainNativeComponents(false)
+	}
+	if s.microGuest != nil {
+		return errMicroVMImageManaged
 	}
 	if !s.vmRunning() {
 		return errors.New("请先启动 Cage 环境。")
@@ -181,6 +279,9 @@ func (s *Server) toolsNetworkAllowedLocked() bool {
 func (s *Server) upgradeEnvironmentTools() error {
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		return s.maintainNativeComponents(true)
+	}
+	if s.microGuest != nil {
+		return errMicroVMImageManaged
 	}
 	if !s.vmRunning() {
 		return errors.New("请先启动 Cage 环境。")

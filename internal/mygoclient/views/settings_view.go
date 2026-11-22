@@ -53,17 +53,17 @@ type settingsViewState struct {
 	cpusStr      string
 	memStr       string
 
-	cacheInv  *cacheInventoryResp
-	cacheSel  map[string]bool
+	cacheInv *cacheInventoryResp
+	cacheSel map[string]bool
 
 	herdrStatus  *herdrBridgeView
 	herdrLoaded  bool
 	herdrLoading bool
 	herdrLastJob string
 
-	qrImage   *ui.Bitmap
-	qrManual  string
-	qrRelay   string
+	qrImage  *ui.Bitmap
+	qrManual string
+	qrRelay  string
 
 	busy   bool
 	errMsg string
@@ -450,7 +450,12 @@ func (r *RootView) renderResourcesAndCacheTab(c *ui.Context, pal Palette, snap c
 	res := snap.Resources
 
 	Card(c, pal, func() {
-		ui.Text(c, "虚拟机硬件资源与环境组件").FontSize(14).Bold().TextColor(pal.Text)
+		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "虚拟机硬件资源与环境组件").FontSize(14).Bold().TextColor(pal.Text)
+			if res.RestartRequired {
+				PillBadge(c, "新配额需重启生效", pal.Warning, pal.WarningSoft)
+			}
+		})
 		KeyValueRow(c, pal, "当前分配", fmt.Sprintf("%d 核 CPU · %d GiB 内存 (上限 %d 核 / %d GiB)", res.CPUs, res.MemoryGiB, res.MaxCPUs, res.MaxMemoryGiB))
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "CPU 核数：").FontSize(12).TextColor(pal.Muted)
@@ -463,11 +468,18 @@ func (r *RootView) renderResourcesAndCacheTab(c *ui.Context, pal Palette, snap c
 		})
 		ui.Divider(c)
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if ui.Button(c, "更新环境组件与工具").Disabled(busy || snap.Status.Job.Running).Clicked() {
-				go r.postSimple("/api/environment/tools", map[string]any{})
-			}
-			if ui.Button(c, "更新基础系统镜像").Disabled(busy || snap.Status.Job.Running).Clicked() {
-				go r.postSimple("/api/environment/update", map[string]any{})
+			if snap.Status.GuestSystem == "microvm" {
+				// Updates and cache inventory can never succeed on the
+				// host-built MicroVM image; state the real path instead of
+				// showing buttons that answer with a 409 toast.
+				ui.Text(c, "MicroVM 组件与工具由宿主机构建的镜像管理：如需更新，请在宿主机运行 make microvm-image 重建镜像并重启环境；项目目录与用户状态保留在数据盘上。").FontSize(12).TextColor(pal.Muted)
+			} else {
+				if ui.Button(c, "更新环境组件与工具").Disabled(busy || snap.Status.Job.Running).Clicked() {
+					go r.postSimple("/api/environment/tools", map[string]any{})
+				}
+				if ui.Button(c, "更新基础系统镜像").Disabled(busy || snap.Status.Job.Running).Clicked() {
+					go r.postSimple("/api/environment/update", map[string]any{})
+				}
 			}
 			if snap.Status.GuestSystem == "macos" {
 				if ui.Button(c, "打开 macOS 屏幕共享窗口").Clicked() {
@@ -485,6 +497,10 @@ func (r *RootView) renderResourcesAndCacheTab(c *ui.Context, pal Palette, snap c
 
 	Card(c, pal, func() {
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			if snap.Status.GuestSystem == "microvm" {
+				ui.Text(c, "MicroVM 开发环境尚未接入缓存盘点与清理；客机组件随宿主机构建的镜像管理。").FontSize(12).TextColor(pal.Muted)
+				return
+			}
 			ui.Text(c, "环境磁盘缓存盘点与安全清理").FontSize(14).Bold().TextColor(pal.Text)
 			if ui.Button(c, "盘点可清理缓存").Disabled(busy || !snap.Status.Ready).Clicked() {
 				go r.inspectCacheInventory()

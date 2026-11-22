@@ -103,6 +103,16 @@ func runInit() error {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	herdrLn, err := net.Listen("tcp", "127.0.0.1:18520")
+	if err != nil {
+		return fmt.Errorf("listen herdr relay: %w", err)
+	}
+	defer herdrLn.Close()
+	go func() {
+		<-ctx.Done()
+		_ = herdrLn.Close()
+	}()
+	go serveHerdrRelay(ctx, herdrLn)
 	go func() {
 		<-ctx.Done()
 		_ = ops.StopBrowser(context.Background())
@@ -139,6 +149,37 @@ func runInit() error {
 		return err
 	}
 	return nil
+}
+
+// serveHerdrRelay carries each guest-local connection on the Herdr bridge
+// port to the host relay over vsock, standing in for the reverse SSH forward
+// of the Lima guests. A refused vsock connection means the host bridge is
+// disabled; the local connection then fails like any refused TCP endpoint.
+func serveHerdrRelay(ctx context.Context, ln net.Listener) {
+	for ctx.Err() == nil {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			vc, err := vsock.Dial(vsock.Host, microvm.PortHerdr, nil)
+			if err != nil {
+				return
+			}
+			defer vc.Close()
+			done := make(chan struct{}, 2)
+			go func() {
+				_, _ = io.Copy(vc, c)
+				done <- struct{}{}
+			}()
+			go func() {
+				_, _ = io.Copy(c, vc)
+				done <- struct{}{}
+			}()
+			<-done
+		}(conn)
+	}
 }
 
 func unsetUnsafeEnv() {

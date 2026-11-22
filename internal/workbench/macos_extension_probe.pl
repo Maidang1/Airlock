@@ -1,5 +1,6 @@
 use strict;
 use warnings;
+use Errno qw(EPERM);
 use File::Temp qw(tempdir);
 use POSIX qw(_exit WNOHANG);
 use Socket qw(AF_UNIX SOCK_STREAM PF_UNSPEC);
@@ -13,8 +14,7 @@ umask 077;
 my $tmp = tempdir('cage-check-XXXXXXXX', DIR => '/private/var/tmp', CLEANUP => 0);
 my $source = "$tmp/source";
 my $mount = "$tmp/mount";
-my @children;
-my $attached = '';
+
 sub mounted_line {
     open my $list, '-|', '/sbin/mount' or die "mount list";
     my @matches = grep { index($_, " on $mount (") >= 0 } <$list>;
@@ -22,6 +22,7 @@ sub mounted_line {
     die "ambiguous mount" if @matches > 1;
     return $matches[0] // '';
 }
+
 sub spawn_peer {
     my ($side, $other, @cmd) = @_;
     my $pid = fork();
@@ -34,6 +35,67 @@ sub spawn_peer {
     close $side;
     exec @cmd or _exit(126);
 }
+
+sub run_probe {
+    my ($use_local) = @_;
+    my @children;
+    my $attached = '';
+    my $mode_result = 'ok';
+    my $step_ok = eval {
+        local $SIG{TERM} = local $SIG{HUP} = local $SIG{INT} = sub { die "cancelled" };
+        socketpair(my $a,my $b,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die "socketpair";
+        push @children, spawn_peer($a,$b,'/usr/libexec/sftp-server','-R','-d',$source);
+        # FSKit before macOS 26.4 cannot advertise a read-only mount. The SFTP
+        # endpoint stays -R in both modes and remains the authority for writes.
+        my $options = 'slave,'.($server_readonly ? '' : 'ro,').($use_local ? 'local,' : '').'quiet,backend=fskit,nodev,nosuid,dir_cache=no';
+        push @children, spawn_peer($b,$a,'/usr/local/libexec/cage-sshfs',":$source",$mount,'-f','-o',$options);
+        close $a; close $b;
+        for (1..35) {
+            $attached = mounted_line();
+            last if $attached;
+            last unless kill 0, $children[1];
+            select undef,undef,undef,0.2;
+        }
+        my $user = getpwuid($<);
+        my ($flags) = $attached =~ m{^(?:macfuse://[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|/dev/disk[0-9]+s[0-9]+) on \Q$mount\E \(macfuse, ([^\n]+)\)\s*$}i;
+        my %options = map { $_ => 1 } split /, /, ($flags // '');
+        die "unexpected mount" unless $options{'fskit'} && $options{'nodev'} && $options{'nosuid'} && ($server_readonly || $options{'read-only'}) && (!$use_local || $options{'local'}) && $options{"mounted by $user"};
+        if (open my $read, '<', "$mount/readonly") {
+            my $content = do { local $/; <$read> };
+            close $read or die "read-only mount unreadable";
+            die "wrong read-only source" unless $content eq 'cage-readonly-probe';
+            if (open my $write, '>', "$mount/forbidden") {
+                close $write;
+                die "read-only endpoint accepted a write";
+            }
+            die "read-only source was modified" if -e "$source/forbidden";
+        } elsif (!$use_local && $! == EPERM && $attached =~ m{^macfuse://[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} }i) {
+            # On macOS 26.5+, sshd-session may lack TCC permission for open() on
+            # non-local FSKit volumes while LSTAT and macFUSE (local) work normally.
+            my @st = stat("$mount/readonly");
+            die "read-only mount stat failed" unless @st && -f "$mount/readonly" && $st[7] == length('cage-readonly-probe');
+            $mode_result = 'need_local';
+        } else {
+            die "read-only mount unreadable";
+        }
+        1;
+    };
+    # Never unmount a replacement or remove a mounted tree.
+    my $live = mounted_line();
+    if ($live && $live eq $attached) {
+        $step_ok = 0 unless system('/sbin/umount','-f',$mount) == 0;
+    }
+    for my $pid (@children) {
+        if (waitpid($pid,WNOHANG)==0) {kill 'TERM',$pid}
+    }
+    select undef,undef,undef,0.15;
+    for my $pid (@children) {
+        if (waitpid($pid,WNOHANG)==0) {kill 'KILL',$pid;waitpid($pid,0)}
+    }
+    $step_ok = 0 if mounted_line();
+    return ($step_ok ? 1 : 0, $mode_result);
+}
+
 my $ok = eval {
     local $SIG{TERM} = local $SIG{HUP} = local $SIG{INT} = sub { die "cancelled" };
     mkdir $source, 0700 or die "source";
@@ -41,50 +103,19 @@ my $ok = eval {
     open my $fixture, '>', "$source/readonly" or die "fixture";
     print {$fixture} 'cage-readonly-probe' or die "fixture";
     close $fixture or die "fixture";
-    socketpair(my $a,my $b,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die "socketpair";
-    push @children, spawn_peer($a,$b,'/usr/libexec/sftp-server','-R','-d',$source);
-    # FSKit before macOS 26.4 cannot advertise a read-only mount. The SFTP
-    # endpoint stays -R in both modes and remains the authority for writes.
-    my $options = 'slave,'.($server_readonly ? '' : 'ro,').'quiet,backend=fskit,nodev,nosuid,dir_cache=no';
-    push @children, spawn_peer($b,$a,'/usr/local/libexec/cage-sshfs',":$source",$mount,'-f','-o',$options);
-    close $a; close $b;
-    for (1..35) {
-        $attached = mounted_line();
-        last if $attached;
-        last unless kill 0, $children[1];
-        select undef,undef,undef,0.2;
-    }
-    my $user = getpwuid($<);
-    my ($flags) = $attached =~ m{^(?:macfuse://[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|/dev/disk[0-9]+s[0-9]+) on \Q$mount\E \(macfuse, ([^\n]+)\)\s*$}i;
-    my %options = map { $_ => 1 } split /, /, ($flags // '');
-    die "unexpected mount" unless $options{'fskit'} && $options{'nodev'} && $options{'nosuid'} && ($server_readonly || $options{'read-only'}) && $options{"mounted by $user"};
-    open my $read, '<', "$mount/readonly" or die "read-only mount unreadable";
-    my $content = do { local $/; <$read> };
-    close $read or die "read-only mount unreadable";
-    die "wrong read-only source" unless $content eq 'cage-readonly-probe';
-    if (open my $write, '>', "$mount/forbidden") {
-        close $write;
-        die "read-only endpoint accepted a write";
-    }
-    die "read-only source was modified" if -e "$source/forbidden";
     1;
 };
-# Never unmount a replacement or remove a mounted tree.
-my $live = mounted_line();
-if ($live && $live eq $attached) {
-    $ok = 0 unless system('/sbin/umount','-f',$mount) == 0;
+if ($ok) {
+    my ($step_ok, $res) = run_probe(0);
+    $ok = $step_ok;
+    if ($ok && $res eq 'need_local') {
+        ($step_ok, $res) = run_probe(1);
+        $ok = $step_ok;
+    }
 }
-for my $pid (@children) {
-    if (waitpid($pid,WNOHANG)==0) {kill 'TERM',$pid}
-}
-select undef,undef,undef,0.15;
-for my $pid (@children) {
-    if (waitpid($pid,WNOHANG)==0) {kill 'KILL',$pid;waitpid($pid,0)}
-}
-$ok = 0 if mounted_line();
-$ok = 0 unless rmdir $mount;
+$ok = 0 unless !-d $mount || rmdir $mount;
 unlink "$source/forbidden" if -e "$source/forbidden";
-$ok = 0 unless unlink "$source/readonly";
-$ok = 0 unless rmdir $source;
-$ok = 0 unless rmdir $tmp;
+$ok = 0 unless !-e "$source/readonly" || unlink "$source/readonly";
+$ok = 0 unless !-d $source || rmdir $source;
+$ok = 0 unless !-d $tmp || rmdir $tmp;
 exit($ok ? 0 : 1);

@@ -28,8 +28,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/guestos"
-	"github.com/sylvinus/agent-vm/internal/hostimage"
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/hostimage"
 )
 
 //go:embed web/*
@@ -84,6 +84,7 @@ type Server struct {
 	closing                                          bool
 	shutdown                                         func()
 	claudeAccounts                                   claudeAccountManager
+	microClaudeKit                                   microVMClaudeKitCache
 	favoritesMu                                      sync.Mutex
 	diagnosticMu                                     sync.Mutex
 	diagnosticRateMu                                 sync.Mutex
@@ -581,9 +582,15 @@ func (s *Server) handler() http.Handler {
 			s.windowsUnavailable(w)
 			return
 		}
-		if s.macosGuest != nil && (!macOSWorkbenchRoute(r.URL.Path) || s.macSetupPending() && !macOSSetupRoute(r.URL.Path)) {
-			http.Error(w, "此功能尚未接入 macOS 客机", http.StatusConflict)
-			return
+		if s.macosGuest != nil {
+			if !macOSWorkbenchRoute(r.URL.Path) {
+				http.Error(w, "此功能尚未接入 macOS 客机", http.StatusConflict)
+				return
+			}
+			if s.macSetupPending() && !macOSSetupRoute(r.URL.Path) {
+				http.Error(w, "请先完成 macOS 客机首次系统权限设置", http.StatusConflict)
+				return
+			}
 		}
 		if s.microGuest != nil && microVMUnsupportedRoute(r.Method, r.URL.Path) {
 			http.Error(w, "此功能尚未接入 MicroVM 开发环境", http.StatusConflict)
@@ -729,7 +736,30 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.microGuest != nil {
 		view["guest_system"] = "microvm"
-		view["guest_capabilities"] = map[string]any{"available": map[string]bool{"terminal": true, "cli": true, "projects": true, "browser": true}}
+		// Capability snapshot mirrors the Windows payload shape; availability
+		// follows the live guest state instead of being hardcoded, and the
+		// entries the MicroVM image does not carry stay listed as unavailable
+		// so clients never have to guess.
+		ready := s.ready && !s.closing && running
+		networkMode := "offline"
+		network := false
+		if gate := s.safety.Gate; gate != nil && gate.PolicyVerified {
+			networkMode = gate.Mode
+			now := time.Now()
+			network = ready && !s.networkPaused && !s.proxyNetworkLost &&
+				gate.Mode == cage.GateOpen && !gate.Fault && gate.Until.After(now) && gate.Report != nil
+		}
+		unavailable := []string{"desktop", "editor", "audio", "clipboard", "phone-browser"}
+		if !network {
+			unavailable = append(unavailable, "network")
+		}
+		view["guest_capabilities"] = map[string]any{
+			"registered": map[string]bool{"terminal": true, "browser": true, "claude-cli": true, "projects": true},
+			"installed":  map[string]bool{"terminal": true, "browser": true, "claude-cli": true, "projects": true},
+			"available":  map[string]bool{"terminal": ready, "browser": ready, "claude-cli": ready, "projects": ready, "network": network},
+			"network":    networkMode, "execution": "microvm-direct-boot",
+			"unavailable": unavailable,
+		}
 	} else if s.windowsGuest != nil {
 		view["guest_system"] = guestos.Windows11
 		if s.windowsGuest.Remote() {

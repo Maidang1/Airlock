@@ -28,6 +28,10 @@ type microVMRuntime struct {
 	gate     *cage.EgressGate
 	shares   *microvm.SFTPServer
 	stopGate func()
+	// Boot-time allocation, recorded so resource status can distinguish what
+	// the running guest actually has from a pending allocation edit.
+	memoryBytes uint64
+	cpus        int
 }
 
 func (m *microVMRuntime) running() bool {
@@ -43,6 +47,18 @@ func (m *microVMRuntime) client() (*microvm.GuestClient, error) {
 		return nil, errTerminalNotReady
 	}
 	return m.vm.Client(), nil
+}
+
+// setHerdrRelay points the guest-facing Herdr vsock relay at a host-side
+// bridge address. An empty address refuses guest connections.
+func (m *microVMRuntime) setHerdrRelay(addr string) error {
+	m.mu.Lock()
+	vm := m.vm
+	m.mu.Unlock()
+	if vm == nil {
+		return errTerminalNotReady
+	}
+	return vm.SetHerdrForward(addr)
 }
 
 func (s *Server) loadMicroVM() error {
@@ -239,6 +255,7 @@ func (s *Server) startMicroVM() (returned error) {
 	}
 	m.mu.Lock()
 	m.vm, m.gate, m.shares, m.stopGate = machine, gate, shares, stopGate
+	m.memoryBytes, m.cpus = uint64(memory)<<30, cpus
 	m.mu.Unlock()
 	s.mu.Lock()
 	s.ready = true
@@ -300,6 +317,7 @@ func (s *Server) stopMicroVM() error {
 	}
 	m.mu.Lock()
 	m.vm, m.gate, m.shares, m.stopGate = nil, nil, nil, nil
+	m.memoryBytes, m.cpus = 0, 0
 	m.mu.Unlock()
 	return err
 }
@@ -414,20 +432,74 @@ func (s *Server) monitorMicroVMNetwork() {
 	s.mu.Unlock()
 }
 
+// microVMConfiguredResources reports what the guest actually runs with and
+// whether a pending allocation edit still needs a restart. A stopped guest
+// has no boot record, so the desired allocation is the honest answer.
+func microVMConfiguredResources(running bool, bootedMemory uint64, bootedCPUs, memory, cpus int) (configuredMemory uint64, configuredCPUs int, restartRequired bool) {
+	if running && bootedMemory > 0 {
+		return bootedMemory, bootedCPUs, bootedMemory != uint64(memory)<<30 || bootedCPUs != cpus
+	}
+	return uint64(memory) << 30, cpus, false
+}
+
+// microVMResourceObservation reads the live guest memory sample over the
+// control channel. Counters the init health endpoint does not expose stay in
+// unavailable_observations instead of being invented.
+func (s *Server) microVMResourceObservation(ctx context.Context) (map[string]any, error) {
+	client, err := s.microGuest.client()
+	if err != nil {
+		return nil, err
+	}
+	h, err := client.Health(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.MemTotalBytes == 0 || h.MemAvailBytes > h.MemTotalBytes {
+		return nil, errors.New("MicroVM 返回的内存用量不完整")
+	}
+	return map[string]any{"version": 1, "observed_at": time.Now(),
+		"mem_total_bytes": h.MemTotalBytes, "mem_avail_bytes": h.MemAvailBytes}, nil
+}
+
 func (s *Server) microVMResourceStatus(w http.ResponseWriter, r *http.Request) {
 	a, err := cage.LoadResourceAllocation(s.configPath)
 	if err != nil {
 		requestError(w, err)
 		return
 	}
-	memory, cpus, err := a.Limits()
-	if err != nil {
-		requestError(w, err)
-		return
+	memory, cpus, limitErr := a.Limits()
+	var resourceErrs []error
+	if limitErr != nil {
+		resourceErrs = append(resourceErrs, limitErr)
+		memory, cpus = a.MemoryGiB, a.CPUs
 	}
 	maxMemory, maxCPUs := cage.ResourceLimits()
-	jsonReply(w, map[string]any{"runtime": "microvm", "running": s.vmRunning(), "automatic": a.Automatic,
-		"memory_gib": memory, "cpus": cpus, "max_memory_gib": maxMemory, "max_cpus": maxCPUs,
-		"configured_memory_bytes": uint64(memory) << 30, "configured_cpus": cpus,
-		"recommended_memory_bytes": uint64(memory) << 30, "recommended_cpus": cpus})
+	running := s.vmRunning()
+	m := s.microGuest
+	m.mu.Lock()
+	bootedMemory, bootedCPUs := m.memoryBytes, m.cpus
+	m.mu.Unlock()
+	configuredMemory, configuredCPUs, restartRequired := microVMConfiguredResources(running, bootedMemory, bootedCPUs, memory, cpus)
+	var observation map[string]any
+	if running {
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		var err error
+		observation, err = s.microVMResourceObservation(ctx)
+		cancel()
+		if err != nil {
+			observation = nil
+			resourceErrs = append(resourceErrs, errors.New("暂时无法读取 MicroVM 资源用量，请确认环境仍在运行"))
+		}
+	}
+	resourceError := ""
+	if len(resourceErrs) > 0 {
+		resourceError = errors.Join(resourceErrs...).Error()
+	}
+	jsonReply(w, map[string]any{"runtime": "microvm", "memory_policy": "fixed", "automatic_reclaim": false,
+		"running": running, "automatic": a.Automatic, "memory_gib": memory, "cpus": cpus,
+		"max_memory_gib": maxMemory, "max_cpus": maxCPUs,
+		"recommended_memory_bytes": uint64(cage.AutomaticMemoryGiB(maxMemory)) << 30, "recommended_cpus": maxCPUs,
+		"configured_memory_bytes": configuredMemory, "configured_cpus": configuredCPUs,
+		"resource_error": resourceError, "restart_required": restartRequired, "observation": observation,
+		"unavailable_observations": []string{"cpu_percent", "oom_kills", "memory_stall_percent", "host_pressure", "balloon_bytes"}})
 }

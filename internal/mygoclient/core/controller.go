@@ -32,6 +32,7 @@ const (
 type HTTPError struct {
 	StatusCode int
 	Message    string
+	Recovery   string
 }
 
 func (e *HTTPError) Error() string {
@@ -587,7 +588,11 @@ func (c *ControllerClient) DoRaw(ctx context.Context, method, path string, body 
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			msg := strings.TrimSpace(string(respBody))
-			return respBody, resp.Header, &HTTPError{StatusCode: resp.StatusCode, Message: msg}
+			return respBody, resp.Header, &HTTPError{
+				StatusCode: resp.StatusCode,
+				Message:    msg,
+				Recovery:   resp.Header.Get("X-Cage-Recovery"),
+			}
 		}
 		return respBody, resp.Header, nil
 	}

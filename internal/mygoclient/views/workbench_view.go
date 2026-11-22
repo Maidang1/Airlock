@@ -52,6 +52,9 @@ func (r *RootView) CreateTerminalForWorkspace(kind, targetWorkspace string) {
 	acctID := r.workbench.selectedCLIAcct
 	r.workbench.mu.Unlock()
 	go func() {
+		create := func(workspace string) {
+			r.createTerminal(kind, workspace, acctID)
+		}
 		ws := targetWorkspace
 		if ws == "" {
 			ws = snap.Status.Workspace
@@ -59,47 +62,42 @@ func (r *RootView) CreateTerminalForWorkspace(kind, targetWorkspace string) {
 		if kind != "claude-login" && ws == "" && snap.Status.GuestSystem != "windows-remote" {
 			if len(snap.Status.Projects) > 0 {
 				ws = snap.Status.Projects[0]
-				_ = r.Client.PostJSON(context.Background(), "/api/projects/open", map[string]any{
-					"workspace": ws,
-					"add":       false,
-					"activate":  true,
-				}, nil)
+				r.openProject(projectOpenRequest{Workspace: ws, Activate: true}, create)
+				return
 			} else if r.Bridge != nil {
-				picked, ok := r.pickAndActivateProject()
-				if !ok {
-					return
-				}
-				ws = picked
+				r.pickAndActivateProject(create)
+				return
 			}
 		} else if ws != "" && ws != snap.Status.Workspace {
-			_ = r.Client.PostJSON(context.Background(), "/api/projects/open", map[string]any{
-				"workspace": ws,
-				"add":       false,
-				"activate":  true,
-			}, nil)
-		}
-		var res core.TerminalSummary
-		err := r.Client.PostJSON(context.Background(), "/api/terminals", map[string]string{
-			"workspace":         ws,
-			"kind":              kind,
-			"claude_account_id": acctID,
-		}, &res)
-		if err != nil {
-			r.PushToast("创建终端失败：" + err.Error())
+			r.openProject(projectOpenRequest{Workspace: ws, Activate: true}, create)
 			return
 		}
-		if res.ID != "" {
-			r.Store.UpsertTerminal(res)
-			r.mu.Lock()
-			r.activeTermID = res.ID
-			r.activeNav = NavTerminal
-			r.mu.Unlock()
-			if r.Invalidate != nil {
-				r.Invalidate()
-			}
-		}
-		r.Store.TriggerRefresh()
+		create(ws)
 	}()
+}
+
+func (r *RootView) createTerminal(kind, workspace, acctID string) {
+	var res core.TerminalSummary
+	err := r.Client.PostJSON(context.Background(), "/api/terminals", map[string]string{
+		"workspace":         workspace,
+		"kind":              kind,
+		"claude_account_id": acctID,
+	}, &res)
+	if err != nil {
+		r.PushToast("创建终端失败：" + err.Error())
+		return
+	}
+	if res.ID != "" {
+		r.Store.UpsertTerminal(res)
+		r.mu.Lock()
+		r.activeTermID = res.ID
+		r.activeNav = NavTerminal
+		r.mu.Unlock()
+		if r.Invalidate != nil {
+			r.Invalidate()
+		}
+	}
+	r.Store.TriggerRefresh()
 }
 
 // CloseTerminal removes a terminal session on the controller and updates local view state.
@@ -1073,4 +1071,5 @@ func (r *RootView) renderModals(c *ui.Context, pal Palette, _ core.Snapshot) {
 			r.CloseMaintenanceModal()
 		}
 	}
+	r.renderProjectApprovalModal(c, pal)
 }

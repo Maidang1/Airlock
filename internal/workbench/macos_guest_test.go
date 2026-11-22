@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 )
 
 func TestMacOSConnectionIgnoresSSHConfigOverrides(t *testing.T) {
@@ -159,11 +160,21 @@ func TestInitialMacSetupQuarantinesRegularWorkbench(t *testing.T) {
 	s := testServer(t)
 	s.macosGuest = &guestos.MacOSProfile{User: "cageuser", Instance: "mac", SetupID: "new"}
 	// An unreadable binding is also quarantined. Allow only UI bootstrap,
-	// account authentication, and the startup/first-setup endpoints.
+	// account authentication, onboarding proxy/guest-system setup, and the
+	// startup/first-setup endpoints.
 	for _, path := range []string{"/api/browser/tabs", "/api/terminals", "/api/macos/login", "/api/projects/open", "/api/safety/check", "/api/macos/claude/window"} {
-		w := request(s, "GET", path, s.origin, "", true)
-		if w.Code != http.StatusConflict {
-			t.Errorf("setup exposed %s: %d", path, w.Code)
+		w := trustedRecoveryAPIRequest(s, "GET", path, "")
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "请先完成 macOS 客机首次系统权限设置") {
+			t.Errorf("setup exposed %s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if w := trustedRecoveryAPIRequest(s, "GET", "/api/mobile/pair", ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "此功能尚未接入 macOS 客机") {
+		t.Errorf("unsupported macOS route mismatch: %d %s", w.Code, w.Body.String())
+	}
+	for _, path := range []string{"/api/proxy", "/api/proxy/logs", "/api/proxy/connections", "/api/environment/guest-systems"} {
+		w := trustedRecoveryAPIRequest(s, "GET", path, "")
+		if w.Code != http.StatusOK {
+			t.Errorf("setup blocked allowed onboarding route %s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
 	s.macosGuest.SetupID = ""
@@ -178,6 +189,55 @@ func TestInitialMacSetupQuarantinesRegularWorkbench(t *testing.T) {
 		if w.Code != http.StatusGone {
 			t.Errorf("completed setup allowed %s: %d", action, w.Code)
 		}
+	}
+}
+
+func TestInitialMacSetupAllowsProxyWithoutOpeningGate(t *testing.T) {
+	s := testServer(t)
+	s.macosGuest = &guestos.MacOSProfile{User: "cageuser", Instance: "mac", SetupID: uuid.NewString()}
+	if err := os.MkdirAll(s.instanceDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := cage.NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopGate, err := cage.StartGateControl(s.configPath, s.instanceDir(), gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopGate)
+
+	oldValidate, oldStart := validateProxyCore, startProxyCore
+	t.Cleanup(func() { validateProxyCore, startProxyCore = oldValidate, oldStart })
+	validateProxyCore = func(_ context.Context, profile string, candidate managedproxy.Store) error {
+		_, err := candidate.Runtime(profile)
+		return err
+	}
+	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := trustedRecoveryAPIRequest(s, "POST", "/api/proxy/select", `{"node_id":"`+p.Selected+`"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("select during initial setup failed: %d %s", w.Code, w.Body.String())
+	}
+	job := awaitJobIdle(t, &s.jobs)
+	s.jobs.close()
+	if job.Error != "" {
+		t.Fatalf("proxy select job failed during setup: %+v", job)
+	}
+	if state := gate.Status(); state.Mode != cage.GateClosed {
+		t.Fatalf("initial setup opened egress gate after proxy select: mode=%s", state.Mode)
 	}
 }
 

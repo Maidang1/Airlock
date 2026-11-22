@@ -66,8 +66,15 @@ dev:
 
 dev-microvm: dev
 
+# Desktop development with macOS Guest.
+dev-macos:
+	bash scripts/dev-macos.sh
+
 build-app:
 	bash scripts/build-macos.sh
+
+run-app:
+	bash scripts/run-macos-app.sh
 
 dmg:
 	bash scripts/build-macos.sh --dmg

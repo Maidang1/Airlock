@@ -34,6 +34,7 @@ var errUnsupportedPlatform = errors.New("microvm Apple Virtualization backend re
 func NewVM(VMConfig) (*VM, error)                               { return nil, errUnsupportedPlatform }
 func (*VM) Start(context.Context) error                         { return errUnsupportedPlatform }
 func (*VM) DialVsock(context.Context, uint32) (net.Conn, error) { return nil, errUnsupportedPlatform }
+func (*VM) SetHerdrForward(string) error                        { return errUnsupportedPlatform }
 func (*VM) SetMemoryTarget(context.Context, uint64) error       { return errUnsupportedPlatform }
 func (*VM) ReclaimMemory(context.Context) error                 { return errUnsupportedPlatform }
 func (*VM) Client() *GuestClient                                { return nil }

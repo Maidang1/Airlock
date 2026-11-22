@@ -8,12 +8,12 @@ const post = (route, input) => ({ method: "POST", path: route, input });
 const get = (route, input) => ({ method: "GET", path: route, input });
 
 function fixture() {
-  let login = false, key = "first", surface = "browser";
+  let login = false, key = "first", surface = "browser", incognito = false;
   const calls = [];
   const dispatch = nativeBrowserDispatch({
     window: async (action, args) => {
       calls.push({ action, ...args });
-      if (action === "status") return { installed: true, surface, login, profile_pid: 123 };
+      if (action === "status") return { installed: true, surface, login, incognito, profile_pid: 123 };
       if (action === "finish-login") login = false;
       if (action === "launch" && args.login) login = true;
       if (action === "launch" && args.url?.startsWith("http://198.18.0.254/browser-check#")) {
@@ -27,7 +27,7 @@ function fixture() {
     },
     settingsInputs: async () => key,
   });
-  return { calls, dispatch, setKey: value => { key = value; }, setSurface: value => { surface = value; } };
+  return { calls, dispatch, setKey: value => { key = value; }, setSurface: value => { surface = value; }, setIncognito: value => { incognito = value; } };
 }
 
 test("native login focuses the workbench once for each subscriber without exposing the authorization URL", async () => {
@@ -49,10 +49,45 @@ test("native login focuses the workbench once for each subscriber without exposi
   await f.dispatch(post("/login-finish", { login: token }));
   assert.equal((await f.dispatch(get("/tabs"))).tabs[0].login, false);
   await assert.rejects(f.dispatch(post("/login-open", { login: token, url: "https://example.org" })));
-  await assert.rejects(f.dispatch(post("/new", { incognito: true })));
   f.setSurface(undefined);
   await assert.rejects(f.dispatch(post("/new", { url })));
   assert.equal(f.calls.filter(c => c.action === "launch").length, 1);
+});
+
+test("incognito entry drives the off-the-record window and never the normal profile", async () => {
+  const f = fixture();
+  // The 无痕 entry launches a private Chrome instead of refusing.
+  const opened = await f.dispatch(post("/new", { incognito: true, url: "https://example.org/" }));
+  assert.equal(opened.id, "native-incognito");
+  assert.equal(opened.incognito, true);
+  const launch = f.calls.filter(c => c.action === "launch").at(-1);
+  assert.equal(launch.incognito, true);
+  assert.equal(launch.url, "https://example.org/");
+
+  // While the helper reports the private window, the strip shows both tabs,
+  // the private one is active, and the workbench focuses it once.
+  f.setIncognito(true);
+  const previous = await f.dispatch(get("/events", { after: 0 }));
+  assert.ok(previous.state.focus);
+  assert.equal(previous.state.active, "native-incognito");
+  assert.equal(previous.state.tabs[1].incognito, true);
+  assert.equal(previous.state.tabs[1].title, "无痕窗口");
+  assert.equal((await f.dispatch(get("/tabs"))).tabs[1].title, "无痕窗口");
+
+  // Closing the private tab ends the whole off-the-record session.
+  assert.deepEqual(await f.dispatch(post("/close", { id: "native-incognito" })), { ok: true, closed: true });
+  assert.equal(f.calls.filter(c => c.action === "close-incognito").length, 1);
+
+  // Activating the private tab brings its window forward; navigating from it
+  // must never open the URL in the normal profile window.
+  await f.dispatch(post("/activate", { id: "native-incognito" }));
+  assert.equal(f.calls.filter(c => c.action === "launch").at(-1).incognito, true);
+  await assert.rejects(f.dispatch(post("/navigate", { id: "native-incognito", url: "https://example.org/" })), { code: "native_window_required" });
+
+  // The normal window's flows stay untouched.
+  assert.equal((await f.dispatch(post("/new", { url: "https://example.org/" }))).id, "native-chrome");
+  assert.equal(f.calls.filter(c => c.action === "launch").at(-1).incognito, undefined);
+  assert.equal(f.calls.filter(c => c.action === "launch").at(-1).url, "https://example.org/");
 });
 
 test("background recheck requires the last page sample and detects changed inputs without opening a tab", async () => {

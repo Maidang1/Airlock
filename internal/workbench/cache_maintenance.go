@@ -118,6 +118,13 @@ func (s *Server) cacheMaintenanceAction(care *cacheMaintenance, action string, w
 	}
 	defer care.mu.Unlock()
 	run, ready := s.cacheMaintenanceRun()
+	if s.microGuest != nil {
+		// The inventory script needs root-owned guest paths and the SSH
+		// transport; neither exists in the MicroVM development image. Refuse
+		// with the real reason instead of an unreachable retry loop.
+		http.Error(w, "MicroVM 开发环境尚未接入缓存盘点与清理；客机组件随宿主机构建的镜像管理（make microvm-image）。", http.StatusConflict)
+		return
+	}
 	if !ready {
 		http.Error(w, "请先启动当前环境；缓存维护只处理该环境内的数据", http.StatusConflict)
 		return

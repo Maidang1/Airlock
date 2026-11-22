@@ -33,6 +33,7 @@ type Snapshot struct {
 	Settings            SettingsView
 	Appearance          Appearance
 	Proxy               ProxyStatusView
+	ProxyLoaded         bool
 	BrowserTabs         BrowserTabsView
 	Terminals           []TerminalSummary
 	CLISessions         []CLISessionSummary
@@ -598,6 +599,7 @@ func (s *Store) refreshSecondary(ctx context.Context, ready, vmRunning bool) {
 	}
 	if hasProxy {
 		s.snapshot.Proxy = proxy
+		s.snapshot.ProxyLoaded = true
 		s.snapshot.LastError = ""
 	} else if proxyErr != nil {
 		s.snapshot.LastError = "读取代理状态失败：" + proxyErr.Error()

@@ -20,6 +20,9 @@ const (
 	PortSFTP uint32 = 1003
 	// PortBrowser carries on-demand browser VNC and CDP audit streams over vsock.
 	PortBrowser uint32 = 1004
+	// PortHerdr carries guest-initiated Herdr bridge connections to the host
+	// relay, replacing the reverse SSH forward of the Lima guests.
+	PortHerdr uint32 = 1005
 
 	// DefaultSubnet intentionally stays outside 198.18.0.0/15 so 198.18.0.254
 	// (cage.DiagnosticHost) routes through the gateway into EgressGate.
@@ -54,15 +57,15 @@ type HealthResponse struct {
 
 // ProbeRequest asks airlock-init to execute native boundary or network checks.
 type ProbeRequest struct {
-	Stage      string `json:"stage"`
-	Timezone   string `json:"timezone,omitempty"`
-	GatewayIP  string `json:"gateway_ip,omitempty"`
-	ProxyHost  string `json:"proxy_host,omitempty"`
-	ProxyPort  int    `json:"proxy_port,omitempty"`
-	Nonce      string `json:"nonce,omitempty"`
+	Stage       string `json:"stage"`
+	Timezone    string `json:"timezone,omitempty"`
+	GatewayIP   string `json:"gateway_ip,omitempty"`
+	ProxyHost   string `json:"proxy_host,omitempty"`
+	ProxyPort   int    `json:"proxy_port,omitempty"`
+	Nonce       string `json:"nonce,omitempty"`
 	PrivateFile string `json:"private_file,omitempty"`
-	SharedFile string `json:"shared_file,omitempty"`
-	Challenge  string `json:"challenge,omitempty"`
+	SharedFile  string `json:"shared_file,omitempty"`
+	Challenge   string `json:"challenge,omitempty"`
 }
 
 // ResolverResult summarizes guest /etc/resolv.conf confinement.

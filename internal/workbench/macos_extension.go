@@ -13,7 +13,7 @@ import (
 var macOSProbeFSKit string
 
 func (s *Server) checkMacOSSetupProjects(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	probe := "exec /usr/bin/perl -"
 	if s.macosGuest != nil && s.macosGuest.Backend == guestos.MacOSQEMU {

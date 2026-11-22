@@ -11,6 +11,7 @@ import { once } from "node:events";
 import { lstat, readFile, realpath } from "node:fs/promises";
 
 const tabID = "native-chrome";
+const incognitoTabID = "native-incognito";
 const officialLoginHosts = new Set(["claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com", "platform.anthropic.com"]);
 
 export function failure(code, message) {
@@ -146,7 +147,12 @@ export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs,
     return info;
   }
   function snapshot(info) {
-    return { active: tabID, tabs: [{ id: tabID, kind: "web", native_window: true, title: info.login ? "账号授权" : "Google Chrome", login: Boolean(info.login), url: "" }], capabilities, uploads: [], downloads: [] };
+    // The helper reports its off-the-record Chrome like any managed window;
+    // the strip shows it as a private tab exactly like the Linux guests.
+    const tabs = [{ id: tabID, kind: "web", native_window: true, title: info.login ? "账号授权" : "Google Chrome", login: Boolean(info.login), url: "" }];
+    if (info.incognito) tabs.push({ id: incognitoTabID, kind: "web", native_window: true, incognito: true, title: "无痕窗口", url: "" });
+    const active = info.login ? tabID : info.incognito ? incognitoTabID : tabID;
+    return { active, tabs, capabilities, uploads: [], downloads: [] };
   }
   return async ({ method, path, input = {}, operation }, { signal } = {}) => {
     signal?.throwIfAborted();
@@ -168,7 +174,7 @@ export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs,
       }
       if (input.onlyChanges && input.after === sequence) return { sequence, events: [] };
       const state = snapshot(lastEventStatus);
-      if (lastEventStatus.login && focusSequence > (input.after || 0)) state.focus = true;
+      if ((lastEventStatus.login || lastEventStatus.incognito) && focusSequence > (input.after || 0)) state.focus = true;
       return { sequence, events: [], state };
     }
     const info = await status(signal);
@@ -226,8 +232,33 @@ export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs,
       lastEventStatus = undefined;
       return { id: tabID };
     }
-    if (path === "/close") return { ok: true, closed: true };
-    if (path === "/new" && (input.incognito || input.private)) throw failure("native_window_required", "请在 Chrome 菜单选择“打开新的无痕式窗口”");
+    // The 无痕 entry drives a genuine --incognito Chrome on its own temporary
+    // profile inside the guest; failures surface, there is no normal fallback.
+    if (path === "/new" && (input.incognito || input.private)) {
+      const url = input.url && input.url !== "about:blank" ? webURL(input.url).href : undefined;
+      await window("launch", { incognito: true, ...(url ? { url } : {}) }, signal);
+      focusSequence = ++sequence;
+      lastEventStatus = undefined;
+      return { id: incognitoTabID, incognito: true };
+    }
+    if (path === "/close") {
+      if (input.id === incognitoTabID) {
+        await window("close-incognito", {}, signal);
+        sequence++;
+        lastEventStatus = undefined;
+        return { ok: true, closed: true };
+      }
+      return { ok: true, closed: true };
+    }
+    if (path === "/activate" && input.id === incognitoTabID) {
+      await window("launch", { incognito: true }, signal);
+      focusSequence = ++sequence;
+      return { id: incognitoTabID };
+    }
+    // Navigating from the private tab must never open the URL in the normal
+    // profile window; typing in the guest's own omnibox stays the way in.
+    if (path === "/navigate" && input.id === incognitoTabID)
+      throw failure("native_window_required", "请在无痕窗口的地址栏中直接输入网址");
     if (path === "/new" || path === "/navigate" || path === "/activate") {
       const url = input.url && input.url !== "about:blank" ? webURL(input.url).href : undefined;
       await launch(url ?? (path === "/new" && !input.url ? homepage : undefined));

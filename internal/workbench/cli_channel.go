@@ -122,6 +122,9 @@ func (s *Server) runCLIChannel(ctx context.Context, mode string, input any, outp
 	if s.windowsGuest != nil {
 		return s.windowsCLIRequest(ctx, map[string]any{"action": "channel", "mode": mode, "input": input}, output)
 	}
+	if s.microGuest != nil {
+		return s.microVMCLIChannel(ctx, mode, input, output)
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		return err
@@ -190,6 +193,9 @@ func (s *Server) discoverTerminalConversations(ctx context.Context, paths []stri
 			if err == nil {
 				workspaces[binding.Path] = path
 			}
+		} else if s.microGuest != nil {
+			_, guest := microVMProjectPath(path)
+			workspaces[guest] = path
 		} else {
 			workspaces[s.cliWorkspace(path)] = path
 		}
@@ -295,6 +301,9 @@ func (s *Server) terminalConversationView(ctx context.Context, id string) (mobil
 	}
 	if s.windowsGuest != nil {
 		root = record.GuestWorkspace
+	}
+	if s.microGuest != nil {
+		_, root = microVMProjectPath(record.Workspace)
 	}
 	if current.Workspace == "" && !current.HasHistory && record.TerminalID != "" {
 		if record.Switch != nil && record.Switch.Phase == "starting" && !current.Running {
@@ -457,7 +466,15 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 }
 
 func (s *Server) prepareTerminalConversation(workspace string, selection claudeSelection, existing string) (string, *mobileRecord, error) {
-	directories, err := s.projectAdditionalDirectories(workspace)
+	var directories []string
+	var err error
+	if s.microGuest != nil {
+		// cliWorkspace speaks the Lima mount convention; the MicroVM shares
+		// projects under /workspace/<project-id>.
+		directories, err = s.microVMAdditionalDirectories(workspace)
+	} else {
+		directories, err = s.projectAdditionalDirectories(workspace)
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -538,6 +555,18 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	record.ConnectionNotice = ""
 	if legacyWorkspace != "" {
 		record.ConnectionNotice = macOSLegacyWorkspaceNotice
+	}
+	if s.microGuest != nil {
+		_, guest := microVMProjectPath(workspace)
+		directory := record.GuestWorkspace
+		if directory == "" {
+			directory = guest
+		}
+		record.GuestWorkspace = directory
+		if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
+			return "", nil, err
+		}
+		return microVMConversationScript(directory, s.cliHelperCommand("launch", string(data))), record, nil
 	}
 	if s.windowsGuest != nil {
 		if s.windowsGuest.Remote() {

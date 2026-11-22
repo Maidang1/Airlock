@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/sylvinus/agent-vm/internal/mygoclient/core"
@@ -37,38 +38,129 @@ type macSetupPermView struct {
 }
 
 type onboardingState struct {
-	mu           sync.Mutex
-	guestOpts    *guestOptionsView
-	selectedOS   string
-	mediaURL     string
-	mediaSHA256  string
-	editorTerms  bool
-	busy         bool
-	errMsg       string
-	notice       string
-	macPerms     *macSetupPermView
-	setupSurface *surfaces.MacOSLoginSurface
-	loadedOpts   bool
+	mu                 sync.Mutex
+	guestOpts          *guestOptionsView
+	selectedOS         string
+	mediaURL           string
+	mediaSHA256        string
+	editorTerms        bool
+	busy               bool
+	errMsg             string
+	macErrMsg          string
+	notice             string
+	macPerms           *macSetupPermView
+	setupSurface       *surfaces.MacOSLoginSurface
+	loadedOpts         bool
+	lastSetupOpenAt    time.Time
+	lastPermsRefreshAt time.Time
+	permsRefreshing    bool
 }
 
 func (r *RootView) ensureOnboardingData(snap core.Snapshot) {
 	st := &r.onboarding
+	now := time.Now()
+	var openSurf *surfaces.MacOSLoginSurface
+	var stopSurf *surfaces.MacOSLoginSurface
+	var needPerms bool
+
 	st.mu.Lock()
 	needOpts := !st.loadedOpts
 	if needOpts {
 		st.loadedOpts = true
 	}
-	if st.setupSurface == nil && snap.Account.InitialMacSetup {
-		st.setupSurface = surfaces.NewMacOSLoginSurface(r.Client, "/api/macos/first-setup", "", r.Invalidate)
-		go func(surf *surfaces.MacOSLoginSurface) {
-			_ = surf.Open(context.Background())
-		}(st.setupSurface)
+	if !snap.Account.InitialMacSetup {
+		if st.setupSurface != nil {
+			stopSurf = st.setupSurface
+			st.setupSurface = nil
+		}
+		st.macPerms = nil
+		st.macErrMsg = ""
+		st.lastSetupOpenAt = time.Time{}
+		st.lastPermsRefreshAt = time.Time{}
+	} else {
+		if st.setupSurface == nil {
+			st.setupSurface = surfaces.NewMacOSLoginSurface(r.Client, "/api/macos/first-setup", "", r.Invalidate)
+		}
+		if !snap.Status.VMRunning {
+			if st.setupSurface.IsActive() || st.setupSurface.HasFrame() {
+				stopSurf = st.setupSurface
+			}
+			st.macPerms = nil
+			st.lastSetupOpenAt = time.Time{}
+			st.lastPermsRefreshAt = time.Time{}
+		} else {
+			if !st.setupSurface.IsActive() && (st.lastSetupOpenAt.IsZero() || now.Sub(st.lastSetupOpenAt) >= 2*time.Second) {
+				st.lastSetupOpenAt = now
+				openSurf = st.setupSurface
+			}
+			permInterval := 8 * time.Second
+			if st.macPerms == nil {
+				permInterval = 3 * time.Second
+			}
+			if !st.permsRefreshing && (st.lastPermsRefreshAt.IsZero() || now.Sub(st.lastPermsRefreshAt) >= permInterval) {
+				st.permsRefreshing = true
+				st.lastPermsRefreshAt = now
+				needPerms = true
+			}
+		}
 	}
 	st.mu.Unlock()
 
+	if stopSurf != nil {
+		stopSurf.Stop()
+	}
+	if openSurf != nil {
+		go func(surf *surfaces.MacOSLoginSurface) {
+			_ = surf.Open(context.Background())
+		}(openSurf)
+	}
 	if needOpts {
 		go r.refreshOnboardingOptions()
 	}
+	if needPerms {
+		go r.refreshMacSetupPermissions()
+	}
+}
+
+func (r *RootView) refreshMacSetupPermissions() {
+	var perm macSetupPermView
+	err := r.Client.PostJSON(context.Background(), "/api/macos/first-setup", map[string]string{"action": "permissions"}, &perm)
+	st := &r.onboarding
+	st.mu.Lock()
+	st.permsRefreshing = false
+	if err == nil {
+		st.macPerms = &perm
+		if perm.Projects {
+			st.macErrMsg = ""
+		}
+	}
+	st.mu.Unlock()
+	r.Invalidate()
+}
+
+func (r *RootView) reconnectMacSetupSurface() {
+	st := &r.onboarding
+	st.mu.Lock()
+	surf := st.setupSurface
+	if surf == nil {
+		surf = surfaces.NewMacOSLoginSurface(r.Client, "/api/macos/first-setup", "", r.Invalidate)
+		st.setupSurface = surf
+	}
+	st.macErrMsg = ""
+	st.lastSetupOpenAt = time.Now()
+	st.mu.Unlock()
+
+	go func() {
+		if err := surf.Open(context.Background()); err != nil {
+			st := &r.onboarding
+			st.mu.Lock()
+			st.macErrMsg = err.Error()
+			st.mu.Unlock()
+			r.Invalidate()
+			return
+		}
+		r.refreshMacSetupPermissions()
+	}()
 }
 
 func (r *RootView) refreshOnboardingOptions() {
@@ -87,13 +179,23 @@ func (r *RootView) refreshOnboardingOptions() {
 		st.mu.Unlock()
 		r.Invalidate()
 	}
-	if r.Store.Snapshot().Account.InitialMacSetup {
-		var perm macSetupPermView
-		if err := r.Client.PostJSON(context.Background(), "/api/macos/first-setup", map[string]string{"action": "permissions"}, &perm); err == nil {
-			r.onboarding.mu.Lock()
-			r.onboarding.macPerms = &perm
-			r.onboarding.mu.Unlock()
-			r.Invalidate()
+	snap := r.Store.Snapshot()
+	if snap.Account.InitialMacSetup && snap.Status.VMRunning {
+		r.refreshMacSetupPermissions()
+		st := &r.onboarding
+		st.mu.Lock()
+		surf := st.setupSurface
+		if surf == nil {
+			surf = surfaces.NewMacOSLoginSurface(r.Client, "/api/macos/first-setup", "", r.Invalidate)
+			st.setupSurface = surf
+		}
+		needOpen := !surf.IsActive()
+		if needOpen {
+			st.lastSetupOpenAt = time.Now()
+		}
+		st.mu.Unlock()
+		if needOpen {
+			_ = surf.Open(context.Background())
 		}
 	}
 }
@@ -105,6 +207,7 @@ func (r *RootView) renderOnboarding(c *ui.Context, pal Palette, snap core.Snapsh
 	opts := st.guestOpts
 	busy := st.busy
 	errMsg := st.errMsg
+	macErrMsg := st.macErrMsg
 	notice := st.notice
 	perms := st.macPerms
 	surf := st.setupSurface
@@ -166,16 +269,23 @@ func (r *RootView) renderOnboarding(c *ui.Context, pal Palette, snap core.Snapsh
 				Card(c, pal, func() {
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "3. 完成 macOS 客机系统权限确认").FontSize(15).Bold().TextColor(pal.Text)
-						if surf != nil {
-							if ui.Button(c, "自动填入客机密码").Clicked() {
-								go func() {
-									if err := surf.FillPassword(context.Background()); err != nil {
-										r.PushToast("自动填入失败：" + err.Error())
-									}
-								}()
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							if ui.Button(c, "重新连接画面").Disabled(!snap.Status.VMRunning).Clicked() {
+								r.reconnectMacSetupSurface()
 							}
-						}
+							if surf != nil {
+								if ui.Button(c, "自动填入客机密码").Disabled(!snap.Status.VMRunning).Clicked() {
+									go func() {
+										if err := surf.FillPassword(context.Background()); err != nil {
+											r.PushToast("自动填入失败：" + err.Error())
+										}
+									}()
+								}
+							}
+						})
 					})
+					ui.Text(c, "若弹出 macOS 管理员授权窗口，请将用户名改为 cagesetup，密码与 Airlock 登录密码相同（也可先点击密码框再点「自动填入客机密码」）。").FontSize(12).TextColor(pal.Muted)
+					var projectsError string
 					if perms != nil {
 						ui.Row(c).Gap(8).Wrap().Children(func() {
 							permBadge(c, pal, "窗口录制", perms.Screen)
@@ -183,19 +293,27 @@ func (r *RootView) renderOnboarding(c *ui.Context, pal Palette, snap core.Snapsh
 							permBadge(c, pal, "文件系统扩展", perms.Projects)
 							permBadge(c, pal, "屏幕共享检查", perms.Sharing)
 						})
-						if perms.ProjectsError != "" {
-							ErrorBanner(c, pal, perms.ProjectsError)
+						if !perms.Projects {
+							projectsError = perms.ProjectsError
+						}
+						if projectsError != "" {
+							ErrorBanner(c, pal, projectsError)
 						}
 						if perms.SharingSummary != "" {
 							ui.Text(c, perms.SharingSummary).FontSize(12).TextColor(pal.Muted)
 						}
 					}
+					if macErrMsg != "" && macErrMsg != projectsError {
+						ErrorBanner(c, pal, macErrMsg)
+					}
 					ui.Row(c).Gap(8).Wrap().Children(func() {
 						for _, pair := range [][2]string{
 							{"打开屏幕录制设置", "screen"},
 							{"打开辅助功能设置", "input"},
+							{"打开文件系统扩展", "projects"},
+							{"打开屏幕共享设置", "sharing"},
 							{"检查扩展与项目目录", "verify-projects"},
-							{"确认屏幕共享已关闭", "confirm-sharing"},
+							{"确认屏幕共享已开启", "confirm-sharing"},
 						} {
 							p := pair
 							if ui.Button(c, p[0]).Clicked() {
@@ -206,11 +324,16 @@ func (r *RootView) renderOnboarding(c *ui.Context, pal Palette, snap core.Snapsh
 							go r.macFirstSetupAction("finish")
 						}
 					})
-					if surf != nil {
-						ui.Box(c).FillWidth().Height(460).Radius(8).Border(1, pal.Border).Children(func() {
+					ui.Box(c).FillWidth().Height(460).Radius(8).Border(1, pal.Border).Children(func() {
+						if !snap.Status.VMRunning {
+							ui.Column(c).Fill().Center().Padding(20).Gap(6).Background(pal.ElevatedBg).Children(func() {
+								ui.Text(c, "macOS 客机尚未启动").FontSize(13).Bold().TextColor(pal.Text)
+								ui.Text(c, "请先在下方第 4 步点击「安装 / 启动环境」，客机启动后将自动加载首次设置画面。").FontSize(12).TextColor(pal.Muted)
+							})
+						} else if surf != nil {
 							surf.View(c)
-						})
-					}
+						}
+					})
 				})
 			}
 
@@ -367,20 +490,33 @@ func (r *RootView) macFirstSetupAction(action string) {
 	st := &r.onboarding
 	st.mu.Lock()
 	st.busy = true
-	st.errMsg = ""
+	st.macErrMsg = ""
 	st.mu.Unlock()
 	r.Invalidate()
 
 	var perm macSetupPermView
 	err := r.Client.PostJSON(context.Background(), "/api/macos/first-setup", map[string]string{"action": action}, &perm)
+	var stopSurf *surfaces.MacOSLoginSurface
 	st.mu.Lock()
 	st.busy = false
 	if err != nil {
-		st.errMsg = err.Error()
-	} else if action == "permissions" || action == "verify-projects" || action == "confirm-sharing" || action == "check-sharing" {
-		st.macPerms = &perm
+		st.macErrMsg = err.Error()
+	} else {
+		if action == "permissions" || action == "verify-projects" || action == "confirm-sharing" || action == "check-sharing" {
+			st.macPerms = &perm
+			if perm.Projects || action == "verify-projects" {
+				st.macErrMsg = ""
+			}
+		}
+		if action == "finish" && st.setupSurface != nil {
+			stopSurf = st.setupSurface
+			st.setupSurface = nil
+		}
 	}
 	st.mu.Unlock()
+	if stopSurf != nil {
+		stopSurf.Stop()
+	}
 	r.Store.TriggerRefresh()
 	r.Invalidate()
 }

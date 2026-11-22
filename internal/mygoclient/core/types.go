@@ -230,31 +230,46 @@ type WindowsCapabilities struct {
 	Audio   bool `json:"audio,omitempty"`
 }
 
+type ProjectShareError struct {
+	Path     string `json:"path"`
+	Message  string `json:"message"`
+	Recovery string `json:"recovery,omitempty"`
+}
+
+type ProjectOpenResponse struct {
+	Workspace string `json:"workspace"`
+	Approval  string `json:"approval"`
+}
+
 type StatusView struct {
-	Projects                  []string             `json:"projects"`
-	ProjectGroups             []ProjectGroup       `json:"project_groups"`
-	Ready                     bool                 `json:"ready"`
-	VMRunning                 bool                 `json:"vm_running"`
-	Workspace                 string               `json:"workspace"`
-	EnvironmentDirectory      string               `json:"environment_directory"`
-	EnvironmentIdentityDir    string               `json:"environment_identity_directory"`
-	LocalVMStorage            bool                 `json:"local_vm_storage"`
-	ProjectError              string               `json:"project_error"`
-	ProjectErrors             map[string]string    `json:"project_errors"`
-	StorageRecovery           StorageRecoveryView  `json:"storage_recovery"`
-	Keyboard                  string               `json:"keyboard"`
-	AutoTimezone              bool                 `json:"auto_timezone"`
-	Job                       Job                  `json:"job"`
-	Location                  *LocationView        `json:"location,omitempty"`
-	NetworkError              string               `json:"network_error"`
-	CanRestore                bool                 `json:"can_restore"`
-	Safety                    SafetyState          `json:"safety"`
-	EnvironmentUpdateRequired bool                 `json:"environment_update_required"`
-	EnvironmentUpdateError    string               `json:"environment_update_error"`
-	GuestSystem               string               `json:"guest_system,omitempty"`
-	GuestSystemError          string               `json:"guest_system_error,omitempty"`
-	GuestCapabilities         *WindowsCapabilities `json:"guest_capabilities,omitempty"`
-	WorkloadReady             *bool                `json:"workload_ready,omitempty"`
+	Projects                  []string            `json:"projects"`
+	ProjectGroups             []ProjectGroup      `json:"project_groups"`
+	Ready                     bool                `json:"ready"`
+	VMRunning                 bool                `json:"vm_running"`
+	Workspace                 string              `json:"workspace"`
+	EnvironmentDirectory      string              `json:"environment_directory"`
+	EnvironmentIdentityDir    string              `json:"environment_identity_directory"`
+	LocalVMStorage            bool                `json:"local_vm_storage"`
+	ProjectError              string              `json:"project_error"`
+	ProjectErrors             []ProjectShareError `json:"project_errors"`
+	StorageRecovery           StorageRecoveryView `json:"storage_recovery"`
+	Keyboard                  string              `json:"keyboard"`
+	AutoTimezone              bool                `json:"auto_timezone"`
+	Job                       Job                 `json:"job"`
+	Location                  *LocationView       `json:"location,omitempty"`
+	NetworkError              string              `json:"network_error"`
+	CanRestore                bool                `json:"can_restore"`
+	Safety                    SafetyState         `json:"safety"`
+	EnvironmentUpdateRequired bool                `json:"environment_update_required"`
+	EnvironmentUpdateError    string              `json:"environment_update_error"`
+	GuestSystem               string              `json:"guest_system,omitempty"`
+	GuestSystemError          string              `json:"guest_system_error,omitempty"`
+	// GuestCapabilities is the per-guest capability snapshot (registered,
+	// installed, available, network, unavailable). It arrives as a shape-shared
+	// map from both the Windows and MicroVM branches; the old typed
+	// *WindowsCapabilities decoded none of those keys.
+	GuestCapabilities map[string]any `json:"guest_capabilities,omitempty"`
+	WorkloadReady     *bool          `json:"workload_ready,omitempty"`
 }
 
 type ExitPolicy struct {
@@ -379,14 +394,14 @@ type TerminalSummary struct {
 }
 
 type CLISessionSummary struct {
-	ID              string `json:"id"`
-	Title           string `json:"title"`
-	Workspace       string `json:"workspace"`
-	ProjectName     string `json:"project_name,omitempty"`
-	ClaudeAccountID string `json:"claude_account_id,omitempty"`
-	AccountLabel    string `json:"account_label,omitempty"`
-	Status          string `json:"status,omitempty"`
-	Archived        bool   `json:"archived,omitempty"`
+	ID              string          `json:"id"`
+	Title           string          `json:"title"`
+	Workspace       string          `json:"workspace"`
+	ProjectName     string          `json:"project_name,omitempty"`
+	ClaudeAccountID string          `json:"claude_account_id,omitempty"`
+	AccountLabel    string          `json:"account_label,omitempty"`
+	Status          string          `json:"status,omitempty"`
+	Archived        bool            `json:"archived,omitempty"`
 	TerminalID      string          `json:"terminal_id,omitempty"`
 	UpdatedAt       json.RawMessage `json:"updated_at,omitempty"`
 	Running         bool            `json:"running,omitempty"`
@@ -473,9 +488,13 @@ type TailnetPeer struct {
 }
 
 type TailnetStatus struct {
-	Installed bool          `json:"installed"`
-	Connected bool          `json:"connected"`
-	Backend   string        `json:"backend,omitempty"`
+	Installed bool   `json:"installed"`
+	Connected bool   `json:"connected"`
+	Backend   string `json:"backend,omitempty"`
+	// Supported distinguishes an image without any tailnet helper (explicit
+	// false) from older responses that simply omit the field.
+	Supported *bool         `json:"supported,omitempty"`
+	Notice    string        `json:"notice,omitempty"`
 	SelfName  string        `json:"self_name,omitempty"`
 	SelfIP    string        `json:"self_ip,omitempty"`
 	AuthURL   string        `json:"auth_url,omitempty"`
@@ -520,12 +539,12 @@ type AppearanceFonts struct {
 }
 
 type AppearanceTheme struct {
-	Accent         string          `json:"accent,omitempty"`
-	Surface        string          `json:"surface,omitempty"`
-	SurfaceElevated string         `json:"surfaceElevated,omitempty"`
-	Text           string          `json:"text,omitempty"`
-	Muted          string          `json:"muted,omitempty"`
-	Fonts          AppearanceFonts `json:"fonts,omitempty"`
+	Accent          string          `json:"accent,omitempty"`
+	Surface         string          `json:"surface,omitempty"`
+	SurfaceElevated string          `json:"surfaceElevated,omitempty"`
+	Text            string          `json:"text,omitempty"`
+	Muted           string          `json:"muted,omitempty"`
+	Fonts           AppearanceFonts `json:"fonts,omitempty"`
 }
 
 type SavedAppearanceTheme struct {
@@ -595,29 +614,29 @@ type AboutCheck struct {
 }
 
 type ResourceStatus struct {
-	Running               bool    `json:"running"`
-	Automatic             bool    `json:"automatic"`
-	Runtime               string  `json:"runtime,omitempty"`
-	MemoryGiB             int     `json:"memory_gib"`
-	CPUs                  int     `json:"cpus"`
-	MaxMemoryGiB          int     `json:"max_memory_gib"`
-	MaxCPUs               int     `json:"max_cpus"`
-	DiskGiB               int     `json:"disk_gib,omitempty"`
-	MaxDiskGiB            int     `json:"max_disk_gib,omitempty"`
-	RestartRequired       bool    `json:"restart_required,omitempty"`
-	AllocationError       string  `json:"allocation_error,omitempty"`
-	RecommendedMemBytes   int64   `json:"recommended_memory_bytes,omitempty"`
-	ConfiguredMemBytes    int64   `json:"configured_memory_bytes,omitempty"`
-	ConfiguredCPUs        int     `json:"configured_cpus,omitempty"`
-	ResourcesVerified     bool    `json:"resources_verified,omitempty"`
-	ResourceError         string  `json:"resource_error,omitempty"`
+	Running             bool   `json:"running"`
+	Automatic           bool   `json:"automatic"`
+	Runtime             string `json:"runtime,omitempty"`
+	MemoryGiB           int    `json:"memory_gib"`
+	CPUs                int    `json:"cpus"`
+	MaxMemoryGiB        int    `json:"max_memory_gib"`
+	MaxCPUs             int    `json:"max_cpus"`
+	DiskGiB             int    `json:"disk_gib,omitempty"`
+	MaxDiskGiB          int    `json:"max_disk_gib,omitempty"`
+	RestartRequired     bool   `json:"restart_required,omitempty"`
+	AllocationError     string `json:"allocation_error,omitempty"`
+	RecommendedMemBytes int64  `json:"recommended_memory_bytes,omitempty"`
+	ConfiguredMemBytes  int64  `json:"configured_memory_bytes,omitempty"`
+	ConfiguredCPUs      int    `json:"configured_cpus,omitempty"`
+	ResourcesVerified   bool   `json:"resources_verified,omitempty"`
+	ResourceError       string `json:"resource_error,omitempty"`
 }
 
 type DesktopFileRequest struct {
-	ID          string `json:"id"`
-	Path        string `json:"path"`
-	Name        string `json:"name,omitempty"`
-	Size        int64  `json:"size,omitempty"`
+	ID          string          `json:"id"`
+	Path        string          `json:"path"`
+	Name        string          `json:"name,omitempty"`
+	Size        int64           `json:"size,omitempty"`
 	Application string          `json:"application,omitempty"`
 	RequestedAt json.RawMessage `json:"requested_at,omitempty"`
 }

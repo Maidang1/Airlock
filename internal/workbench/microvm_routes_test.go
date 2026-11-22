@@ -11,7 +11,9 @@ import (
 
 // A MicroVM profile must answer the routes that only ever reached the Lima
 // guest helpers with one clear refusal instead of misleading maintenance
-// errors, while the host-side panel stays readable.
+// errors, while the host-side panel stays readable. Managed Claude account
+// mutations are no longer among them: the kit ships with the image and old
+// images are refused per request, not at the route.
 func TestMicroVMUnsupportedRoutes(t *testing.T) {
 	s := testServer(t)
 	s.microGuest = &microVMRuntime{}
@@ -26,7 +28,6 @@ func TestMicroVMUnsupportedRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 	}{
-		{"POST", "/api/claude-accounts"},
 		{"GET", "/api/claude-desktop"},
 		{"POST", "/api/claude-desktop/install"},
 		{"GET", "/api/claude-desktop/vnc-credentials"},
@@ -39,6 +40,12 @@ func TestMicroVMUnsupportedRoutes(t *testing.T) {
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "此功能尚未接入 MicroVM 开发环境") {
 			t.Fatalf("%s %s under MicroVM: %d %s", tc.method, tc.path, w.Code, w.Body.String())
 		}
+	}
+	// Account mutations reach their real handler; a bogus action answers the
+	// same "unknown action" as every other environment instead of the blanket
+	// MicroVM refusal.
+	if w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"bogus"}`, true); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "未知 Claude 账号操作") {
+		t.Fatalf("account mutation did not reach its handler under MicroVM: %d %s", w.Code, w.Body.String())
 	}
 	if w := request(s, "POST", "/api/claude-accounts", s.origin, "{}", false); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated request reached the MicroVM guard: %d", w.Code)
@@ -55,7 +62,9 @@ func TestMicroVMUnsupportedRoutes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &panel); err != nil {
 		t.Fatal(err)
 	}
-	if panel.DetectionStatus != "unsupported" || !strings.Contains(panel.DetectionError, "MicroVM") {
+	// Without a running VM the kit probe is unreachable, which the panel
+	// reports as its own state rather than pretending the guest answered.
+	if panel.DetectionStatus != "unavailable" || !strings.Contains(panel.DetectionError, "MicroVM") {
 		t.Fatalf("account panel under MicroVM does not state the limitation: %+v", panel)
 	}
 }
@@ -78,7 +87,7 @@ func TestMicroVMUnsupportedRouteTable(t *testing.T) {
 		method, path string
 		want         bool
 	}{
-		{"POST", "/api/claude-accounts", true},
+		{"POST", "/api/claude-accounts", false},
 		{"GET", "/api/claude-accounts", false},
 		{"GET", "/api/claude-desktop", true},
 		{"POST", "/api/claude-desktop/resize", true},

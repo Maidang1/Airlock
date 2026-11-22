@@ -21,6 +21,12 @@ fi
 BUILD_CTX="$(mktemp -d)"
 trap 'rm -rf "$BUILD_CTX"' EXIT
 cp "$INIT_BIN" "$BUILD_CTX/airlock-init"
+# Managed Claude account kit: the guest helper resolves client_runtime.py next
+# to itself, and the shim directory must match the SSH-backed guests.
+cp "$ROOT_DIR/internal/cage/claude-account.py" "$BUILD_CTX/claude-account.py"
+cp "$ROOT_DIR/internal/cage/client_runtime.py" "$BUILD_CTX/client_runtime.py"
+cp "$ROOT_DIR/scripts/data/cage-open-microvm.sh" "$BUILD_CTX/cage-open-microvm.sh"
+cp "$ROOT_DIR/scripts/data/cage-microvm-editor" "$BUILD_CTX/cage-microvm-editor"
 
 cat >"$BUILD_CTX/Dockerfile" <<'EOF'
 FROM node:22-bookworm-slim AS node-runtime
@@ -33,6 +39,8 @@ RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https
     ca-certificates \
     curl \
     git \
+    python3 \
+    xclip \
     zsh \
     iproute2 \
     iptables \
@@ -53,14 +61,19 @@ RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-runtime /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
 COPY --from=node-runtime /usr/local/include/node/ /usr/local/include/node/
+# The image is host-built and immutable; pin claude-code to the version E2E
+# verified on the guest instead of floating with registry "latest", whose
+# launcher now requires a postinstall-downloaded platform-native binary.
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
   && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
   && ln -s node /usr/local/bin/nodejs \
   && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
   && node --version \
   && npm --version \
-  && npm install -g --engine-strict @anthropic-ai/claude-code \
+  && npm install -g --engine-strict @anthropic-ai/claude-code@2.1.329 \
   && claude --version \
+  && npm install -g --engine-strict code-server \
+  && code-server --version \
   && npm cache clean --force
 
 RUN sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen \
@@ -77,6 +90,22 @@ COPY airlock-init /sbin/airlock-init
 RUN printf '%s\n' virtio_console virtio_net vmw_vsock_virtio_transport virtio_balloon virtio_rng overlay fuse >> /etc/initramfs-tools/modules \
   && update-initramfs -u -k all \
   && chmod 0755 /sbin/airlock-init
+
+# Managed Claude account kit, mirroring the Lima guest install layout from
+# internal/cage/guest.go: helper + runtime under /usr/local/bin, and the PATH
+# shim at /usr/local/lib/cage-claude-bin/claude that routes every `claude`
+# invocation through the selected account id. cage-open is a CDP-based minimal
+# variant because this image has no browser-control service.
+COPY claude-account.py /usr/local/bin/cage-claude-account
+COPY client_runtime.py /usr/local/bin/client_runtime.py
+COPY cage-open-microvm.sh /usr/local/bin/cage-open
+COPY cage-microvm-editor /usr/local/bin/cage-microvm-editor
+RUN chmod 0755 /usr/local/bin/cage-claude-account /usr/local/bin/cage-open /usr/local/bin/cage-microvm-editor \
+  && chmod 0644 /usr/local/bin/client_runtime.py \
+  && install -d -m 0755 /usr/local/lib/cage-claude-bin \
+  && printf '#!/bin/sh\nexec /usr/local/bin/cage-claude-account run "$CAGE_CLAUDE_ACCOUNT_ID" "$@"\n' > /usr/local/lib/cage-claude-bin/claude \
+  && chmod 0755 /usr/local/lib/cage-claude-bin/claude \
+  && ln -s cage-open /usr/local/bin/xdg-open
 EOF
 
 echo "==> Building ARM64 rootfs image in Docker..."

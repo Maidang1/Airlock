@@ -46,6 +46,11 @@ func (b *fileControlStderr) Write(p []byte) (int, error) {
 
 var terminalFileID = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
+// Neither the desktop file broker nor the terminal attachment helper ships
+// with the MicroVM development image; the removed SSH transport is the only
+// way they ever reached a guest. Project shares remain the authorized path.
+var errMicroVMFileTransferUnsupported = errors.New("MicroVM 开发环境尚未接入此文件传递通道。项目目录中的文件可通过项目共享直接读写；此通道将随镜像构建接入。")
+
 func validFileTargetID(target, id string) bool {
 	if target == "terminal" {
 		return terminalFileID.MatchString(id)
@@ -56,6 +61,12 @@ func validFileTargetID(target, id string) bool {
 // Desktop requests use the private session socket, carried over the existing
 // SSH connection. Directory selections use an authorized project's guest path.
 func (s *Server) guestFiles(ctx context.Context, target, method, path string, body io.Reader, name string) (map[string]any, error) {
+	if s.microGuest != nil {
+		// The development image has no cage-desktop-files helper and no SSH
+		// transport; project directories already give every authorized file
+		// full read-write access through the vsock share.
+		return nil, errMicroVMFileTransferUnsupported
+	}
 	if s.macosGuest != nil && target == "desktop" {
 		parsed, err := url.Parse(path)
 		if err != nil {
@@ -298,6 +309,11 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			body, _ = json.Marshal(map[string]string{"id": input.ID, "project_id": project.ID, "grant": project.Grant})
+		} else if s.microGuest != nil {
+			// The MicroVM browser shares use the vsock project mount layout;
+			// the Lima guest-path convention never resolves inside this guest.
+			_, guest := microVMProjectPath(workspace)
+			body, _ = json.Marshal(map[string]string{"id": input.ID, "path": guest})
 		}
 	}
 	if input.Target == "terminal" {
@@ -328,6 +344,12 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) desktopFileRequests(w http.ResponseWriter, r *http.Request) {
 	if !s.fileTargetReady("desktop", "") {
 		http.Error(w, "环境尚未就绪", 409)
+		return
+	}
+	if s.microGuest != nil {
+		// No desktop broker exists in the image. An unopened desktop is an
+		// ordinary empty poll; it must not error on every UI refresh.
+		jsonReply(w, map[string]any{"available": false, "uploads": []any{}, "downloads": []any{}, "opens": []any{}})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

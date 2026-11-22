@@ -35,10 +35,10 @@ func macOSSetupRoute(path string) bool {
 		return true
 	}
 	switch path {
-	case "/api/account", "/api/appearance", "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/status", "/api/start", "/api/stop", "/api/macos/first-setup", "/api/environment/initialization":
+	case "/api/account", "/api/appearance", "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/status", "/api/start", "/api/stop", "/api/macos/first-setup", "/api/environment/initialization", "/api/environment/guest-systems", "/api/proxy":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/account/") || strings.HasPrefix(path, "/api/diagnostics")
+	return strings.HasPrefix(path, "/api/account/") || strings.HasPrefix(path, "/api/diagnostics") || strings.HasPrefix(path, "/api/proxy/")
 }
 
 type macSetupPermissions struct {

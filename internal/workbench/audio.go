@@ -46,6 +46,14 @@ func readAudioReady(reader *bufio.Reader) error {
 // Audio is a local output stream. It does not grant guest Internet access and
 // cannot select a microphone, arbitrary guest command, or host audio source.
 func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
+	// The MicroVM image has no audio stack (no virtual sound device, no
+	// PulseAudio). Answer the capability honestly on both surfaces instead of
+	// failing through the SSH parec path, which the client would retry until
+	// it churns.
+	if s.microGuest != nil {
+		s.microVMAudio(w, r)
+		return
+	}
 	s.mu.Lock()
 	available := !s.closing && !s.guestUpdateRequired
 	s.mu.Unlock()
@@ -162,4 +170,40 @@ func audioPCMSilent(packet []byte) bool {
 		}
 	}
 	return true
+}
+
+// microVMAudioUnavailableReason is the one-line capability answer for the
+// MicroVM: unlike a missing xclip, rebuilding the image alone does not add
+// sound, so the message must not promise a rebuild.
+const microVMAudioUnavailableReason = "MicroVM 开发环境暂不支持声音输出"
+
+// microVMAudio keeps the wire identical to the other guests — the format line
+// first, then an explicit unavailable answer — so a current client can stop
+// dialing while an older one simply hears silence and closes like any ended
+// stream.
+func (s *Server) microVMAudio(w http.ResponseWriter, r *http.Request) {
+	if !websocket.IsWebSocketUpgrade(r) {
+		http.Error(w, microVMAudioUnavailableReason, http.StatusNotImplemented)
+		return
+	}
+	ws, err := s.upgradeWithCompression(w, r, true)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	ws.SetReadLimit(1024)
+	if err := ws.SetCompressionLevel(flate.BestSpeed); err != nil {
+		return
+	}
+	_ = ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if ws.WriteJSON(audioFormat) != nil {
+		return
+	}
+	_ = ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_ = ws.WriteJSON(struct {
+		Available bool   `json:"available"`
+		Reason    string `json:"reason"`
+	}{false, microVMAudioUnavailableReason})
+	// Output-only stream: observe the disconnect, then end.
+	_, _, _ = ws.NextReader()
 }

@@ -87,6 +87,13 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 	if s.windowsGuest != nil {
 		return claudeSelection{}, "", empty, errWindowsLegacyMobile
 	}
+	if s.microGuest != nil {
+		// A headless turn needs the managed-account kit in the image; admit
+		// with the same honest message the terminal uses.
+		if err := s.requireMicroVMClaudeKit(); err != nil {
+			return claudeSelection{}, "", empty, err
+		}
+	}
 	s.mu.Lock()
 	ready, closing, update, configured := s.ready, s.closing, s.guestUpdateRequired, claudeTerminalCommand(s.preferences)
 	s.mu.Unlock()
@@ -116,6 +123,10 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 	} else if launcher != configured {
 		return selection, "", empty, errors.New("主机已更改 Claude 启动命令。请恢复原配置或新建会话")
 	}
+	if s.microGuest != nil && launcher != "claude" {
+		// ccs profiles and custom commands do not exist in the MicroVM image.
+		return selection, "", empty, errors.New(microVMSharedCLIUnavailable)
+	}
 	if selection.ID != "" {
 		if update {
 			return selection, "", empty, errGuestUpdateRequired
@@ -135,7 +146,11 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 		}
 	}
 	prefix, err := mobileLaunchArgs(launcher, selection)
-	return selection, launcher, s.mobileRunner(prefix), err
+	runner := s.mobileRunner(prefix)
+	if s.microGuest != nil {
+		runner = s.microVMMobileRunner(prefix)
+	}
+	return selection, launcher, runner, err
 }
 
 func findMobileTurn(record *mobileRecord, id string) *mobileTurn {

@@ -126,6 +126,8 @@ type RootView struct {
 	expandedProjects map[string]bool
 	showJobLog       bool
 	maintModal       *macOSMaintenanceModal
+	projectApproval  *macOSProjectApprovalModal
+	projectOpenMu    sync.Mutex
 
 	account      accountState
 	onboarding   onboardingState

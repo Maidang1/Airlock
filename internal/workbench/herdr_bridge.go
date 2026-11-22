@@ -293,6 +293,43 @@ func (rt *herdrBridgeRuntime) keepTunnel(ctx context.Context, s *Server) {
 			}
 			continue
 		}
+		if s.microGuest != nil {
+			// The vsock relay replaces the reverse SSH forward: point the
+			// host listener at this bridge, then confirm the whole path
+			// (guest port → vsock → host bridge) answers before reporting
+			// connected, instead of assuming a spawned process stayed up.
+			if !s.vmRunning() {
+				rt.setTunnelState(false, "客机未运行")
+				if !sleepContext(ctx, 2*time.Second) {
+					return
+				}
+				continue
+			}
+			if err := s.microGuest.setHerdrRelay(fmt.Sprintf("127.0.0.1:%d", rt.hostPort)); err != nil {
+				rt.setTunnelState(false, err.Error())
+				if !sleepContext(ctx, 2*time.Second) {
+					return
+				}
+				continue
+			}
+			probe, cancel := context.WithTimeout(ctx, 6*time.Second)
+			_, err := s.microVMGuestCommand(probe, "exec curl -s -o /dev/null -m 5 http://127.0.0.1:18520/")
+			cancel()
+			if err != nil {
+				// The relay is part of the guest init; a refused connection
+				// usually means an image built before the relay existed.
+				rt.setTunnelState(false, "MicroVM 反向通道未接通，可运行 make microvm-image 重建镜像后重试")
+				if !sleepContext(ctx, 10*time.Second) {
+					return
+				}
+				continue
+			}
+			rt.setTunnelState(true, "")
+			if !sleepContext(ctx, 10*time.Second) {
+				return
+			}
+			continue
+		}
 		if !s.vmRunning() {
 			rt.setTunnelState(false, "客机未运行")
 			if !sleepContext(ctx, 2*time.Second) {
@@ -392,11 +429,16 @@ func (s *Server) resolveHerdrWorkdir(requested string) (string, error) {
 		return "", errors.New("workdir must be an absolute path")
 	}
 
-	// 1. Match guest-side project paths (Linux guestPath or macOS Cage/Projects mount).
+	// 1. Match guest-side project paths (Linux guestPath, MicroVM share, or macOS Cage/Projects mount).
 	for _, hostRoot := range roots {
 		guestRoots := []string{s.cliWorkspace(hostRoot)}
 		if s.macosGuest == nil {
 			if gp := guestPath(hostRoot); gp != guestRoots[0] {
+				guestRoots = append(guestRoots, gp)
+			}
+		}
+		if s.microGuest != nil {
+			if _, gp := microVMProjectPath(hostRoot); gp != guestRoots[0] {
 				guestRoots = append(guestRoots, gp)
 			}
 		}

@@ -191,24 +191,38 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	}
 	var reading claudeGuestSnapshot
 	var checked time.Time
+	microVMKitBlocked := false
 	if s.microGuest != nil {
-		// The MicroVM image carries no cage-claude-account helper, so managed
-		// account discovery can never succeed there. Report the limitation
-		// instead of probing a guest that cannot answer.
-		view.DetectionStatus = "unsupported"
-		view.DetectionError = "MicroVM 开发环境暂不支持托管账号调度，请在终端内直接登录 Claude"
-	} else if update {
-		view.DetectionStatus = "update_required"
-		view.DetectionError = "请同步环境组件后再检测普通终端的登录"
-	} else if ready {
-		var err error
-		reading, checked, err = s.inspectClaudeDefault(ctx, false)
-		if err != nil {
-			view.DetectionStatus, view.DetectionError = "unavailable", err.Error()
-		} else if reading.subject() == "" {
-			view.DetectionStatus = "signed_out"
-		} else {
-			view.DetectionStatus = "ready"
+		// The MicroVM image ships the managed-account CLI kit since a known
+		// build; older images answer with a missing marker. Only those images
+		// keep the unsupported panel. A reachable, kit-bearing MicroVM runs
+		// the same discovery flow as every other guest.
+		supported, reachable := s.microVMClaudeKitSupported(ctx)
+		switch {
+		case !reachable:
+			microVMKitBlocked = true
+			view.DetectionStatus = "unavailable"
+			view.DetectionError = microVMClaudeKitUnreachable
+		case !supported:
+			microVMKitBlocked = true
+			view.DetectionStatus = "unsupported"
+			view.DetectionError = microVMClaudeKitMissing + "；当前可在终端内直接登录 Claude"
+		}
+	}
+	if !microVMKitBlocked {
+		if update {
+			view.DetectionStatus = "update_required"
+			view.DetectionError = "请同步环境组件后再检测普通终端的登录"
+		} else if ready {
+			var err error
+			reading, checked, err = s.inspectClaudeDefault(ctx, false)
+			if err != nil {
+				view.DetectionStatus, view.DetectionError = "unavailable", err.Error()
+			} else if reading.subject() == "" {
+				view.DetectionStatus = "signed_out"
+			} else {
+				view.DetectionStatus = "ready"
+			}
 		}
 	}
 	m := &s.claudeAccounts
@@ -218,7 +232,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	if err != nil {
 		return view, list, err
 	}
-	if ready && !update && s.microGuest == nil && list.PendingLogin != "" && !s.claudeLoginActive(list.PendingLogin) {
+	if ready && !update && s.microVMClaudeKitCachedOK() && list.PendingLogin != "" && !s.claudeLoginActive(list.PendingLogin) {
 		_ = s.recoverClaudePending(ctx, list.PendingLogin, false)
 	}
 	m.mu.Lock()

@@ -1,9 +1,14 @@
 package views
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -33,21 +38,29 @@ func (testHostBridge) HandleUpdate(op string) map[string]any {
 }
 
 type mockWorkbenchState struct {
-	mu                  sync.Mutex
-	accountExists       bool
-	unlocked            bool
-	initRequired        bool
-	macCredsUnready     bool
-	desktopGateway      bool
-	trustedLogin        bool
-	trustedLocal        bool
-	trustedLoginActions []string
-	proxySelected       string
-	proxyPort           int
-	safetyChecks        int
-	calledPaths         []string
-	terminals           []core.TerminalSummary
-	nextTermSeq         int
+	mu                    sync.Mutex
+	accountExists         bool
+	unlocked              bool
+	initRequired          bool
+	initialMacSetup       bool
+	vmRunning             bool
+	macSetupImage         []byte
+	macSetupProjectsError string
+	macCredsUnready       bool
+	desktopGateway        bool
+	trustedLogin          bool
+	trustedLocal          bool
+	trustedLoginActions   []string
+	proxySelected         string
+	proxyPort             int
+	proxyErrorStatus      int
+	proxyErrorBody        string
+	proxyCoreMissing      bool
+	safetyChecks          int
+	calledPaths           []string
+	terminals             []core.TerminalSummary
+	nextTermSeq           int
+	projectApproval       *mockProjectApproval
 }
 
 func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Server, *RootView, *ui.Tester) {
@@ -59,6 +72,10 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 		acctExists := initial.accountExists
 		unlocked := initial.unlocked
 		initReq := initial.initRequired
+		initialMacSetup := initial.initialMacSetup
+		vmRunning := initial.vmRunning
+		macSetupImage := initial.macSetupImage
+		macSetupProjectsError := initial.macSetupProjectsError
 		macCredsUnready := initial.macCredsUnready
 		desktopGateway := initial.desktopGateway
 		trustedLogin := initial.trustedLogin
@@ -118,10 +135,54 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 				RecoveryReady:         true,
 				MacOSAccountHost:      true,
 				MacOSCredentialsReady: unlocked && !macCredsUnready,
+				InitialMacSetup:       initialMacSetup,
 				TrustedLogin:          trustedLogin,
 				TrustedLocal:          trustedLocal,
 				DeviceBinding:         "bind-1",
 			})
+		case "/api/macos/first-setup":
+			var req struct {
+				Action string `json:"action"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if !vmRunning {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte("请先启动客机，确认首次设置期间外网已关闭"))
+				return
+			}
+			switch req.Action {
+			case "permissions", "verify-projects":
+				if req.Action == "verify-projects" && macSetupProjectsError != "" {
+					http.Error(w, macSetupProjectsError, http.StatusConflict)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"screen":         true,
+					"input":          true,
+					"projects":       macSetupProjectsError == "",
+					"projects_error": macSetupProjectsError,
+					"sharing":        true,
+				})
+			case "open":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"session":  "mac-setup-1",
+					"geometry": "1024x640",
+				})
+			case "frame":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"session":  "mac-setup-1",
+					"mime":     "image/jpeg",
+					"image":    macSetupImage,
+					"geometry": "1024x640",
+				})
+			case "finish":
+				initial.mu.Lock()
+				initial.initialMacSetup = false
+				initial.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "session": "mac-setup-1"})
+			}
 		case "/api/account/prepare-macos":
 			initial.mu.Lock()
 			isUnlocked := initial.unlocked
@@ -171,11 +232,27 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 				"system": "macos", "available": true, "linux_systems": []string{"debian-13"},
 			})
 		case "/api/status":
+			workspace := "/Users/alice/projects/demo"
+			projects := []string{workspace}
+			initial.mu.Lock()
+			if p := initial.projectApproval; p != nil {
+				switch {
+				case p.opened:
+					workspace = p.workspace
+					projects = []string{workspace}
+				case p.existing:
+					projects = append(projects, p.workspace)
+				default:
+					workspace = ""
+					projects = nil
+				}
+			}
+			initial.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(core.StatusView{
 				Ready:          true,
-				VMRunning:      false,
-				Workspace:      "/Users/alice/projects/demo",
-				Projects:       []string{"/Users/alice/projects/demo"},
+				VMRunning:      vmRunning,
+				Workspace:      workspace,
+				Projects:       projects,
 				LocalVMStorage: true,
 				GuestSystem:    "macos",
 				Safety: core.SafetyState{
@@ -200,13 +277,22 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 		case "/api/appearance":
 			_ = json.NewEncoder(w).Encode(core.Appearance{Mode: "system", CodeFontSize: 13})
 		case "/api/proxy":
+			initial.mu.Lock()
+			proxyErrStatus := initial.proxyErrorStatus
+			proxyErrBody := initial.proxyErrorBody
+			coreAvail := !initial.proxyCoreMissing
+			initial.mu.Unlock()
+			if proxyErrStatus != 0 {
+				http.Error(w, proxyErrBody, proxyErrStatus)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(core.ProxyStatusView{
 				Selected:      selNode,
 				Port:          proxyPort,
 				State:         "prepared",
 				StateLabel:    "待启动环境",
 				Revision:      "rev-1",
-				CoreAvailable: true,
+				CoreAvailable: coreAvail,
 				BootstrapDNS:  "https://1.1.1.1/dns-query",
 				Route:         []string{selNode},
 				Sources: []core.ProxySource{
@@ -268,6 +354,14 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 			_ = json.NewEncoder(w).Encode(core.Favorites{
 				Items: []core.Favorite{{ID: "f1", Title: "Anthropic", URL: "https://anthropic.com"}},
 			})
+		case "/api/projects/open", "/api/macos/project-approval":
+			initial.mu.Lock()
+			defer initial.mu.Unlock()
+			if p := initial.projectApproval; p != nil {
+				p.serve(t, w, r)
+			} else {
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}
 		case "/api/terminals":
 			if r.Method == http.MethodPost {
 				var in struct {
@@ -446,6 +540,131 @@ func TestOnboardingCompletionFlowUI(t *testing.T) {
 		t.Fatalf("click complete onboarding: %v", err)
 	}
 	waitTester(t, tester, func() bool { return tester.HasText("新建 Claude 终端") && tester.HasText("新建 CLI") }, "workbench after onboarding")
+}
+
+func TestOnboardingMacSetupAutoReopensWhenVMStartsUI(t *testing.T) {
+	const projectsError = "文件共享权限尚未通过"
+	var jpegBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 160, 100))
+	if err := jpeg.Encode(&jpegBuf, img, nil); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+
+	state := &mockWorkbenchState{
+		accountExists:         true,
+		unlocked:              true,
+		initRequired:          true,
+		initialMacSetup:       true,
+		vmRunning:             false,
+		macSetupImage:         jpegBuf.Bytes(),
+		macSetupProjectsError: projectsError,
+	}
+	_, rv, tester := newMockWorkbench(t, state)
+	waitTester(t, tester, func() bool {
+		return tester.HasText("3. 完成 macOS 客机系统权限确认") && tester.HasText("macOS 客机尚未启动")
+	}, "macOS setup waiting placeholder while VM is stopped")
+
+	if tester.HasText("正在加载 macOS 登录画面…") {
+		t.Fatal("expected spinner hidden when VM is not running")
+	}
+	rv.onboarding.mu.Lock()
+	surf := rv.onboarding.setupSurface
+	rv.onboarding.mu.Unlock()
+	if surf == nil || surf.IsActive() || surf.HasFrame() {
+		t.Fatalf("expected inactive setup surface before VM start, got surf=%v active=%v hasFrame=%v", surf != nil, surf != nil && surf.IsActive(), surf != nil && surf.HasFrame())
+	}
+
+	state.mu.Lock()
+	state.vmRunning = true
+	state.mu.Unlock()
+	rv.Store.TriggerRefresh()
+
+	waitTester(t, tester, func() bool {
+		rv.onboarding.mu.Lock()
+		s := rv.onboarding.setupSurface
+		rv.onboarding.mu.Unlock()
+		return s != nil && s.IsActive() && s.HasFrame() && tester.HasText("窗口录制") && tester.HasText("辅助功能输入") && tester.HasText(projectsError)
+	}, "macOS setup surface auto-reopened and permissions loaded after VM start")
+
+	if tester.HasText("macOS 客机尚未启动") || tester.HasText("正在加载 macOS 登录画面…") {
+		t.Fatalf("expected active decoded frame instead of placeholder/spinner, texts=%v", tester.Texts())
+	}
+	if !tester.HasText("打开文件系统扩展") || !tester.HasText("确认屏幕共享已开启") || !tester.HasText("cagesetup") {
+		t.Fatalf("expected updated Step 3 buttons and cagesetup guidance, texts=%v", tester.Texts())
+	}
+
+	rv.macFirstSetupAction("verify-projects")
+	tester.Frame()
+	count := 0
+	for _, label := range tester.Texts() {
+		if label == projectsError {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one filesystem permission error after failed verification, got %d", count)
+	}
+
+	state.mu.Lock()
+	state.macSetupProjectsError = ""
+	state.mu.Unlock()
+	rv.refreshMacSetupPermissions()
+	tester.Frame()
+	if !tester.HasText("✓ 文件系统扩展") || tester.HasText(projectsError) {
+		t.Fatalf("expected a successful permission refresh to clear the filesystem error, texts=%v", tester.Texts())
+	}
+
+	state.mu.Lock()
+	state.macSetupProjectsError = projectsError
+	state.mu.Unlock()
+	rv.refreshMacSetupPermissions()
+	rv.macFirstSetupAction("verify-projects")
+	state.mu.Lock()
+	state.macSetupProjectsError = ""
+	state.mu.Unlock()
+	rv.macFirstSetupAction("verify-projects")
+	tester.Frame()
+	if !tester.HasText("✓ 文件系统扩展") || tester.HasText(projectsError) {
+		t.Fatalf("expected successful verification to clear the filesystem error, texts=%v", tester.Texts())
+	}
+}
+
+func TestProxyCoreBannerRespectsProxyLoadedUI(t *testing.T) {
+	// 1. When /api/proxy fails, show only the fetch error, not the false mihomo-missing banner.
+	stErr := &mockWorkbenchState{
+		accountExists:    true,
+		unlocked:         true,
+		initRequired:     true,
+		proxyErrorStatus: http.StatusConflict,
+		proxyErrorBody:   "请先完成 macOS 客机首次系统权限设置",
+	}
+	_, rv1, tester1 := newMockWorkbench(t, stErr)
+	tester1.Frame()
+	if rv1.Store.Snapshot().ProxyLoaded {
+		t.Fatal("expected ProxyLoaded=false when /api/proxy failed")
+	}
+	if !tester1.HasText("读取代理状态失败：请先完成 macOS 客机首次系统权限设置") {
+		t.Fatalf("expected proxy load error banner, got %v", tester1.Texts())
+	}
+	if tester1.HasText("未检测到内置代理核心二进制（mihomo），请先准备构建资源。") {
+		t.Fatalf("unexpected false-positive mihomo-missing banner when ProxyLoaded=false: %v", tester1.Texts())
+	}
+
+	// 2. When /api/proxy succeeds with CoreAvailable=false, show the mihomo-missing banner.
+	stMissing := &mockWorkbenchState{
+		accountExists:    true,
+		unlocked:         true,
+		initRequired:     true,
+		proxyCoreMissing: true,
+	}
+	_, rv2, tester2 := newMockWorkbench(t, stMissing)
+	tester2.Frame()
+	if !rv2.Store.Snapshot().ProxyLoaded {
+		t.Fatal("expected ProxyLoaded=true when /api/proxy succeeded")
+	}
+	if !tester2.HasText("未检测到内置代理核心二进制（mihomo），请先准备构建资源。") {
+		t.Fatalf("expected mihomo-missing banner when ProxyLoaded=true and CoreAvailable=false, got %v", tester2.Texts())
+	}
 }
 
 func TestWorkbenchNavigationAndMutationsUI(t *testing.T) {
@@ -737,4 +956,255 @@ func TestCreateAndCloseTerminalFlowUI(t *testing.T) {
 	waitTester(t, tester, func() bool {
 		return !tester.HasText("终端 0（已结束）") && tester.HasText("当前项目会话 (1)")
 	}, "ended terminal removed after closing")
+}
+
+type testProjectPicker struct {
+	testHostBridge
+	paths []string
+	err   error
+}
+
+func (b testProjectPicker) OpenDialog(core.NativeDialogOptions) ([]string, error) {
+	return b.paths, b.err
+}
+
+// mockProjectApproval is guarded by mockWorkbenchState.mu.
+type mockProjectApproval struct {
+	workspace   string
+	image       []byte
+	existing    bool
+	clicked     bool
+	opened      bool
+	busyVerify  bool
+	rotateGrant bool
+	lastFrame   string
+	cancels     int
+	opens       []projectOpenRequest
+}
+
+func (p *mockProjectApproval) grant() string {
+	if p.rotateGrant && len(p.opens) > 1 {
+		return "replacement-grant"
+	}
+	return "pending-grant"
+}
+
+func (p *mockProjectApproval) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == projectOpenPath {
+		var req projectOpenRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode project open: %v", err)
+			return
+		}
+		p.opens = append(p.opens, req)
+		switch {
+		case !p.clicked:
+			_ = json.NewEncoder(w).Encode(core.ProjectOpenResponse{Workspace: p.workspace, Approval: p.grant()})
+		case p.busyVerify:
+			p.busyVerify = false
+			w.Header().Set("X-Cage-Recovery", "project-operation-busy")
+			http.Error(w, "busy", http.StatusConflict)
+		default:
+			p.opened = true
+			_ = json.NewEncoder(w).Encode(core.ProjectOpenResponse{Workspace: p.workspace})
+		}
+		return
+	}
+	var req struct {
+		Workspace string `json:"workspace"`
+		Grant     string `json:"grant"`
+		Action    string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		t.Errorf("decode project approval: %v", err)
+		return
+	}
+	if req.Workspace != p.workspace || req.Grant != p.grant() {
+		t.Errorf("unexpected project approval target: %+v", req)
+	}
+	switch req.Action {
+	case "frame":
+		p.lastFrame = req.Grant
+		_ = json.NewEncoder(w).Encode(map[string]any{"image": p.image, "window": 27, "pid": 99, "nonce": "popup-1"})
+	case "click":
+		p.clicked = true
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	case "cancel":
+		p.cancels++
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	default:
+		t.Errorf("unknown approval action %q", req.Action)
+	}
+}
+
+func newProjectApprovalWorkbench(t *testing.T, existing, busyVerify bool) (*mockWorkbenchState, *RootView, *ui.Tester) {
+	t.Helper()
+	var imageBuf bytes.Buffer
+	if err := png.Encode(&imageBuf, image.NewRGBA(image.Rect(0, 0, 320, 180))); err != nil {
+		t.Fatal(err)
+	}
+	st := &mockWorkbenchState{
+		accountExists: true,
+		unlocked:      true,
+		vmRunning:     true,
+		proxySelected: "node-a",
+		projectApproval: &mockProjectApproval{
+			workspace:  "/Users/alice/projects/shared",
+			image:      imageBuf.Bytes(),
+			existing:   existing,
+			busyVerify: busyVerify,
+		},
+	}
+	_, rv, tester := newMockWorkbench(t, st)
+	rv.Bridge = testProjectPicker{paths: []string{st.projectApproval.workspace}}
+	t.Cleanup(func() {
+		rv.mu.Lock()
+		defer rv.mu.Unlock()
+		if m := rv.projectApproval; m != nil {
+			m.surface.Stop()
+		}
+	})
+	return st, rv, tester
+}
+
+func clickProjectApprovalFrame(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	waitTester(t, tester, func() bool {
+		return tester.HasText("允许虚拟 Mac 访问项目目录") && tester.HasText("项目授权窗口")
+	}, "project approval modal with frame")
+	box, ok := tester.Find("项目授权窗口")
+	if !ok || box.W <= 0 || box.H <= 0 {
+		t.Fatalf("invalid project approval frame bounds %+v", box)
+	}
+	tester.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+}
+
+func TestAddProjectWaitsForMacOSApproval(t *testing.T) {
+	st, rv, tester := newProjectApprovalWorkbench(t, false, true)
+	waitTester(t, tester, func() bool { return tester.HasText("尚未授权项目目录") }, "empty project sidebar")
+	if err := tester.Click("添加项目"); err != nil {
+		t.Fatal(err)
+	}
+	clickProjectApprovalFrame(t, tester)
+	waitTester(t, tester, func() bool {
+		status := rv.Store.Snapshot().Status
+		return !tester.HasText("允许虚拟 Mac 访问项目目录") &&
+			status.Workspace == st.projectApproval.workspace &&
+			len(status.Projects) == 1 && status.Projects[0] == st.projectApproval.workspace
+	}, "closed modal and refreshed shared project")
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	want := projectOpenRequest{Workspace: st.projectApproval.workspace, Add: true, Activate: true}
+	if opens := st.projectApproval.opens; len(opens) != 3 || opens[0] != want || opens[1] != want || opens[2] != want {
+		t.Fatalf("project open and verification requests = %+v, want three %+v", opens, want)
+	}
+}
+
+func TestProjectApprovalModalCancelsPendingGrant(t *testing.T) {
+	for _, method := range []string{"button", "escape"} {
+		t.Run(method, func(t *testing.T) {
+			st, rv, tester := newProjectApprovalWorkbench(t, false, false)
+			if err := tester.Click("添加项目"); err != nil {
+				t.Fatal(err)
+			}
+			waitTester(t, tester, func() bool { return tester.HasText("允许虚拟 Mac 访问项目目录") }, "project approval modal")
+			if method == "button" {
+				if err := tester.Click("取消"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				tester.Key(0, ui.KeyEscape)
+			}
+			waitTester(t, tester, func() bool {
+				st.mu.Lock()
+				defer st.mu.Unlock()
+				return st.projectApproval.cancels == 1 && !tester.HasText("允许虚拟 Mac 访问项目目录")
+			}, "modal dismissal and cancel RPC")
+			if ws := rv.Store.Snapshot().Status.Workspace; ws != "" {
+				t.Fatalf("canceled project unexpectedly activated: %q", ws)
+			}
+		})
+	}
+}
+
+func TestCreateTerminalForWorkspaceWaitsForMacOSApproval(t *testing.T) {
+	st, rv, tester := newProjectApprovalWorkbench(t, true, false)
+	ws := st.projectApproval.workspace
+	rv.CreateTerminalForWorkspace("shell", ws)
+	waitTester(t, tester, func() bool { return tester.HasText("项目授权窗口") }, "project approval frame before terminal creation")
+	st.mu.Lock()
+	earlyOpens, earlyTerminals := len(st.projectApproval.opens), len(st.terminals)
+	st.mu.Unlock()
+	if earlyOpens != 1 || earlyTerminals != 0 {
+		t.Fatalf("before approval: project opens=%d, terminals=%d", earlyOpens, earlyTerminals)
+	}
+	clickProjectApprovalFrame(t, tester)
+	waitTester(t, tester, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.projectApproval.opened && len(st.terminals) == 1 && !tester.HasText("允许虚拟 Mac 访问项目目录")
+	}, "activated project and terminal created after verification")
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	req := projectOpenRequest{Workspace: ws, Activate: true}
+	if opens := st.projectApproval.opens; len(opens) != 2 || opens[0] != req || opens[1] != req {
+		t.Fatalf("terminal project open requests = %+v, want two %+v", opens, req)
+	}
+	if term := st.terminals[0]; term.Kind != "shell" || term.Workspace != ws {
+		t.Fatalf("terminal used wrong kind or workspace: %+v", term)
+	}
+}
+
+func TestVerifyProjectApprovalUsesReplacementGrant(t *testing.T) {
+	st, rv, tester := newProjectApprovalWorkbench(t, false, false)
+	st.mu.Lock()
+	st.projectApproval.rotateGrant = true
+	st.mu.Unlock()
+	waitTester(t, tester, func() bool { return tester.HasText("切换或添加目录") }, "workbench project picker")
+	if err := tester.Click("切换或添加目录 ›"); err != nil {
+		t.Fatal(err)
+	}
+	waitTester(t, tester, func() bool { return tester.HasText("项目授权窗口") }, "project approval frame")
+	if err := tester.Click("验证授权"); err != nil {
+		t.Fatal(err)
+	}
+	waitTester(t, tester, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.projectApproval.lastFrame == "replacement-grant"
+	}, "frame using replacement grant")
+
+	st.mu.Lock()
+	st.projectApproval.clicked = true // Approval directly in the macOS guest.
+	st.mu.Unlock()
+	if err := tester.Click("验证授权"); err != nil {
+		t.Fatal(err)
+	}
+	waitTester(t, tester, func() bool {
+		return !tester.HasText("允许虚拟 Mac 访问项目目录") &&
+			rv.Store.Snapshot().Status.Workspace == st.projectApproval.workspace
+	}, "manual verification completed")
+}
+
+func TestProjectPickerCancellationAndError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "canceled"},
+		{name: "picker failed", err: errors.New("picker unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rv RootView
+			rv.Bridge = testProjectPicker{err: tc.err}
+			rv.pickAndOpenProject()
+			if tc.err == nil {
+				if len(rv.pendingToasts) != 0 {
+					t.Fatalf("picker cancellation showed a toast: %v", rv.pendingToasts)
+				}
+			} else if len(rv.pendingToasts) != 1 || !strings.Contains(rv.pendingToasts[0], tc.err.Error()) {
+				t.Fatalf("picker error did not surface: %v", rv.pendingToasts)
+			}
+		})
+	}
 }

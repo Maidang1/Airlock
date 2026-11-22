@@ -236,6 +236,13 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return loc, err
 	}
+	// A MicroVM profile keeps its private writable data disk in
+	// state/microvm; migration must see it as existing environment data.
+	if _, err := os.Stat(filepath.Join(anchor, "microvm", "data.img")); err == nil {
+		loc.HasEnvironment = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return loc, err
+	}
 	return loc, nil
 }
 
@@ -394,10 +401,7 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 func stoppedStorage(source string) error {
 	// Examine every instance, including interrupted base construction.
 	instances, err := os.ReadDir(filepath.Join(source, "lima"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	for _, inst := range instances {
@@ -434,6 +438,22 @@ func stoppedStorage(source string) error {
 				return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
 			}
 		}
+	}
+	// The MicroVM owns its private data disk the same way a Lima instance owns
+	// its disks; a migration must never move it under a running guest.
+	data, err := os.ReadFile(filepath.Join(source, "microvm", "cage-running.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var record runningProfile
+	if json.Unmarshal(data, &record) != nil || record.PID < 1 {
+		return errors.New("无法核验虚拟机进程记录 cage-running.json")
+	}
+	if record.alive() {
+		return errors.New("请先停止 MicroVM 虚拟机，再迁移环境")
 	}
 	return nil
 }

@@ -64,6 +64,11 @@ type clipboardHello struct {
 	Formats     []string `json:"formats"`
 	Available   bool     `json:"available"`
 	FileRelease bool     `json:"file_release,omitempty"`
+	// Unavailable marks a guest whose image cannot offer the capability at
+	// all (MicroVM without xclip). The relay forwards it so the client can
+	// stop instead of retrying every reconnect interval.
+	Unavailable bool   `json:"unavailable,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // The profile chooses the transport. A guest file selection can never choose
@@ -248,6 +253,12 @@ func (s *Server) clipboardFileSelection(id string) clipboardFileSelection {
 }
 
 func (s *Server) sharedClipboard(w http.ResponseWriter, r *http.Request) {
+	// The MicroVM has no SSH line; its relay lives in microvm_clipboard.go and
+	// shares this handler's single-connection and session semantics.
+	if s.microGuest != nil {
+		s.sharedMicroVMClipboard(w, r)
+		return
+	}
 	s.mu.Lock()
 	available := s.ready && !s.closing && s.clipboardCancel == nil
 	ctx, cancel := context.WithCancel(r.Context())
@@ -391,6 +402,12 @@ func (s *Server) clipboardArchive(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		s.releaseClipboardFiles(r.PathValue("id"))
 		jsonReply(w, map[string]bool{"ok": true})
+		return
+	}
+	// The MicroVM image has no file-transfer archive surface yet; refuse
+	// explicitly instead of failing through the SSH helper path.
+	if s.microGuest != nil {
+		http.Error(w, "MicroVM 开发环境暂不支持剪贴板文件传递，请通过工作区共享文件", 501)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)

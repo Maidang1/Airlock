@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -38,14 +39,16 @@ type VM struct {
 	netstack *Netstack
 	machine  *vz.VirtualMachine
 
-	mu           sync.Mutex
-	started      bool
-	stopped      bool
-	netCancel    context.CancelFunc
-	hostNetConn  net.Conn
-	vzNetFile    *os.File
-	sftpListener *vz.VirtioSocketListener
-	client       *GuestClient
+	mu            sync.Mutex
+	started       bool
+	stopped       bool
+	netCancel     context.CancelFunc
+	hostNetConn   net.Conn
+	vzNetFile     *os.File
+	sftpListener  *vz.VirtioSocketListener
+	herdrListener *vz.VirtioSocketListener
+	herdrTarget   string
+	client        *GuestClient
 }
 
 // NewVM validates cfg and prepares the in-process netstack, VZ virtual devices,
@@ -311,6 +314,63 @@ func (v *VM) Start(ctx context.Context) error {
 			}(conn)
 		}
 	}()
+
+	herdrLn, err := socks[0].Listen(PortHerdr)
+	if err != nil {
+		netCancel()
+		_ = ln.Close()
+		return fmt.Errorf("listen vsock:%d: %w", PortHerdr, err)
+	}
+	v.mu.Lock()
+	v.herdrListener = herdrLn
+	v.mu.Unlock()
+	go func() {
+		for {
+			conn, err := herdrLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				// The guest dials this port for every connection to its local
+				// Herdr bridge address. Without a host target the relay refuses
+				// instead of carrying traffic elsewhere.
+				defer c.Close()
+				v.mu.Lock()
+				target := v.herdrTarget
+				v.mu.Unlock()
+				if target == "" {
+					return
+				}
+				up, err := net.DialTimeout("tcp", target, 3*time.Second)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				done := make(chan struct{}, 2)
+				go func() {
+					_, _ = io.Copy(up, c)
+					done <- struct{}{}
+				}()
+				go func() {
+					_, _ = io.Copy(c, up)
+					done <- struct{}{}
+				}()
+				<-done
+			}(conn)
+		}
+	}()
+	return nil
+}
+
+// SetHerdrForward points the guest-facing Herdr relay at a host-side bridge
+// address. An empty address refuses new guest connections.
+func (v *VM) SetHerdrForward(addr string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.stopped {
+		return errors.New("microvm already stopped")
+	}
+	v.herdrTarget = addr
 	return nil
 }
 
@@ -371,7 +431,7 @@ func (v *VM) Netstack() *Netstack {
 }
 
 // Stop shuts down the guest gracefully (falling back to forced stop after 3s)
-// and releases the SFTP listener and network socket pair.
+// and releases the SFTP and Herdr relay listeners and network socket pair.
 func (v *VM) Stop(_ context.Context) error {
 	v.mu.Lock()
 	if v.stopped {
@@ -379,6 +439,7 @@ func (v *VM) Stop(_ context.Context) error {
 		return nil
 	}
 	ln := v.sftpListener
+	herdrLn := v.herdrListener
 	netCancel := v.netCancel
 	hostConn := v.hostNetConn
 	vzFile := v.vzNetFile
@@ -386,6 +447,9 @@ func (v *VM) Stop(_ context.Context) error {
 
 	if ln != nil {
 		_ = ln.Close()
+	}
+	if herdrLn != nil {
+		_ = herdrLn.Close()
 	}
 
 	var stopErr error
