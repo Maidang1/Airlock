@@ -39,20 +39,6 @@ func DefaultExitProbe(ctx context.Context, cfg cage.Config) (exitpolicy.Location
 	return exitpolicy.Lookup(ctx, client, net.ParseIP(ip))
 }
 
-var mandatoryCheckTitles = [][2]string{
-	{"egress_policy", "环境外出站约束"},
-	{"proxy_transport", "终端检测通道"},
-	{"dns_transport", "DNS 与解析约束"},
-	{"guest_settings", "系统时区与语言"},
-	{"browser_settings", "浏览器时区与语言"},
-	{"filesystem_boundary", "共享文件与宿主私有目录"},
-	{"management_boundary", "宿主管理接口"},
-	{"fail_closed", "代理故障关闭"},
-	{"udp_policy", "UDP 出站约束"},
-	{"ipv6_policy", "IPv6 出站约束"},
-	{"exit_consistency", "出口符合已保存规则"},
-}
-
 // RunSafetyCheck verifies all 11 mandatory isolation invariants against the running
 // MicroVM (including SetFault 503 fault injection and ExitPolicy checks) and grants GateOpen.
 func RunSafetyCheck(ctx context.Context, cfg cage.Config, gate *cage.EgressGate, client *GuestClient, exitProbe ExitProbeFunc, hostCanaryPath string) (cage.SafetyReport, error) {
@@ -77,18 +63,8 @@ func RunSafetyCheck(ctx context.Context, cfg cage.Config, gate *cage.EgressGate,
 		CheckID:       before.CheckID,
 		Configuration: cfg.Fingerprint(),
 		CreatedAt:     time.Now(),
-		Checks:        make([]cage.SafetyCheck, 0, len(mandatoryCheckTitles)),
 	}
-	for _, item := range mandatoryCheckTitles {
-		report.Checks = append(report.Checks, cage.SafetyCheck{
-			ID:        item[0],
-			Title:     item[1],
-			Critical:  true,
-			State:     cage.CheckUnknown,
-			Evidence:  "尚未取得证据",
-			CheckedAt: report.CreatedAt,
-		})
-	}
+	report.Checks = cage.NewRequiredSafetyChecks(report.CreatedAt, "")
 	setCheck := func(id string, state cage.CheckState, evidence, remedy string) {
 		for i := range report.Checks {
 			if report.Checks[i].ID == id {

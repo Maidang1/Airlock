@@ -25,8 +25,8 @@ func TestProxyRevisionRevokesOldReportAtSameEndpoint(t *testing.T) {
 	}
 	state := g.Status()
 	report := SafetyReport{Policy: SafetyPolicyVersion, ID: "old-report", RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
-	for _, id := range requiredSafetyChecks {
-		report.Checks = append(report.Checks, SafetyCheck{ID: id, State: CheckPassed, Critical: true, Evidence: "test", CheckedAt: time.Now()})
+	for _, required := range requiredSafetyChecks {
+		report.Checks = append(report.Checks, SafetyCheck{ID: required.id, State: CheckPassed, Critical: true, Evidence: "test", CheckedAt: time.Now()})
 	}
 	if err = g.Grant(report); err != nil {
 		t.Fatal(err)

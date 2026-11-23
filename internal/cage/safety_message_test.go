@@ -8,8 +8,8 @@ import (
 
 func TestSafetyRejectionExplainsFailedCheck(t *testing.T) {
 	report := SafetyReport{Policy: SafetyPolicyVersion, ID: "test", RunID: "run", CheckID: "check", Configuration: "config", CreatedAt: time.Now()}
-	for _, id := range requiredSafetyChecks {
-		report.Checks = append(report.Checks, SafetyCheck{ID: id, Critical: true, State: CheckPassed, Evidence: "verified", CheckedAt: report.CreatedAt})
+	for _, required := range requiredSafetyChecks {
+		report.Checks = append(report.Checks, SafetyCheck{ID: required.id, Critical: true, State: CheckPassed, Evidence: "verified", CheckedAt: report.CreatedAt})
 	}
 	report.Checks[4].State = CheckFailed
 	report.Checks[4].Title = "浏览器时区与语言"

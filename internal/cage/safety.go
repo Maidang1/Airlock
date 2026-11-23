@@ -43,10 +43,39 @@ type SafetyReport struct {
 	Checks        []SafetyCheck `json:"checks"`
 }
 
-var requiredSafetyChecks = [...]string{
-	"egress_policy", "proxy_transport", "dns_transport", "guest_settings",
-	"browser_settings", "filesystem_boundary", "management_boundary",
-	"fail_closed", "udp_policy", "ipv6_policy", "exit_consistency",
+var requiredSafetyChecks = [...]struct {
+	id            string
+	title         string
+	fallbackTitle string
+}{
+	{id: "egress_policy", title: "环境外出站约束"},
+	{id: "proxy_transport", title: "终端检测通道", fallbackTitle: "代理连接"},
+	{id: "dns_transport", title: "DNS 与解析约束", fallbackTitle: "DNS 解析"},
+	{id: "guest_settings", title: "系统时区与语言"},
+	{id: "browser_settings", title: "浏览器时区与语言"},
+	{id: "filesystem_boundary", title: "共享文件与宿主私有目录", fallbackTitle: "项目目录共享"},
+	{id: "management_boundary", title: "宿主管理接口", fallbackTitle: "宿主管理接口隔离"},
+	{id: "fail_closed", title: "代理故障关闭", fallbackTitle: "代理故障断网"},
+	{id: "udp_policy", title: "UDP 出站约束"},
+	{id: "ipv6_policy", title: "IPv6 出站约束"},
+	{id: "exit_consistency", title: "出口符合已保存规则", fallbackTitle: "出口 IP 与地区"},
+}
+
+// NewRequiredSafetyChecks returns a fresh list of required checks awaiting evidence.
+func NewRequiredSafetyChecks(checkedAt time.Time, unknownRemedy string) []SafetyCheck {
+	checks := make([]SafetyCheck, 0, len(requiredSafetyChecks))
+	for _, required := range requiredSafetyChecks {
+		checks = append(checks, SafetyCheck{
+			ID:        required.id,
+			Title:     required.title,
+			State:     CheckUnknown,
+			Critical:  true,
+			Evidence:  "尚未取得证据",
+			Remedy:    unknownRemedy,
+			CheckedAt: checkedAt,
+		})
+	}
+	return checks
 }
 
 // Authorizes rejects missing, duplicate, unknown, stale or mismatched evidence.
@@ -85,11 +114,11 @@ func (r SafetyReport) Authorizes(runID, configuration string, now time.Time) err
 			return fmt.Errorf("联网检查未通过：%s%s。%s。%s。外网保持关闭。", title, state, evidence, next)
 		}
 	}
-	for _, id := range requiredSafetyChecks {
-		check, found := seen[id]
+	for _, required := range requiredSafetyChecks {
+		check, found := seen[required.id]
 		if !found || !check.Critical || check.State != CheckPassed || check.Evidence == "" ||
 			check.CheckedAt.Before(r.CreatedAt) || check.CheckedAt.After(now.Add(time.Minute)) {
-			return fmt.Errorf("联网检查缺少有效证据：%s的记录缺失、过期或不完整。请重新检测；仍失败时在设置中导出诊断包。外网保持关闭。", safetyCheckTitle(SafetyCheck{ID: id}))
+			return fmt.Errorf("联网检查缺少有效证据：%s的记录缺失、过期或不完整。请重新检测；仍失败时在设置中导出诊断包。外网保持关闭。", safetyCheckTitle(SafetyCheck{ID: required.id}))
 		}
 	}
 	return nil
@@ -99,11 +128,14 @@ func safetyCheckTitle(check SafetyCheck) string {
 	if check.Title != "" && check.Title != check.ID {
 		return check.Title
 	}
-	titles := map[string]string{
-		"egress_policy": "环境外出站约束", "proxy_transport": "代理连接", "dns_transport": "DNS 解析", "guest_settings": "系统时区与语言", "browser_settings": "浏览器时区与语言", "filesystem_boundary": "项目目录共享", "management_boundary": "宿主管理接口隔离", "fail_closed": "代理故障断网", "udp_policy": "UDP 出站约束", "ipv6_policy": "IPv6 出站约束", "exit_consistency": "出口 IP 与地区",
-	}
-	if title := titles[check.ID]; title != "" {
-		return title
+	for _, required := range requiredSafetyChecks {
+		if required.id != check.ID {
+			continue
+		}
+		if required.fallbackTitle != "" {
+			return required.fallbackTitle
+		}
+		return required.title
 	}
 	return "必需检测项目"
 }
