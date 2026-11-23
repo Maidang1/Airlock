@@ -74,6 +74,9 @@ func streamSelectedHostFiles(client *http.Client, origin, target, id string, fil
 		}
 		data, readErr := io.ReadAll(io.LimitReader(response.Body, 4097))
 		response.Body.Close()
+		if response.StatusCode == http.StatusUnprocessableEntity {
+			return nil, errors.New("无法安全移除照片元数据，请使用不超过 64 MiB 的 JPEG、PNG、GIF 或 WebP 副本")
+		}
 		if response.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("文件传递失败（%d），请重新发起上传", response.StatusCode)
 		}

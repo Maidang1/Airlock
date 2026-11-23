@@ -76,6 +76,9 @@ type mockControlHarness struct {
 	gate            *cage.EgressGate
 	canaryStatus    string
 	faultOverrideOK bool
+	legacyBrowser   bool
+	browserRunning  bool
+	browser         *BrowserObservation
 	mu              sync.Mutex
 	healthCalls     int
 }
@@ -150,6 +153,8 @@ func (m *mockControlHarness) handler() http.Handler {
 
 			off := 0
 			_ = json.NewEncoder(w).Encode(ProbeResult{
+				BrowserStartGuard: !m.legacyBrowser,
+				BrowserRunning:    m.browserRunning, Browser: m.browser,
 				TZ:                  "Etc/UTC",
 				Lang:                "en_US.UTF-8",
 				LCAll:               "en_US.UTF-8",
@@ -354,8 +359,8 @@ func TestRunSafetyCheckPassAndFailureCases(t *testing.T) {
 	if st := gate.Status(); st.Mode != cage.GateOpen {
 		t.Fatalf("expected GateOpen after passing check, got %q (%s)", st.Mode, st.Reason)
 	}
-	if len(report.Checks) != 11 {
-		t.Fatalf("expected 11 safety checks, got %d", len(report.Checks))
+	if len(report.Checks) != 12 || report.Checks[11].ID != "browser_page_observation" || report.Checks[11].State != cage.CheckUnknown {
+		t.Fatalf("expected required checks and a pending page observation, got %+v", report.Checks)
 	}
 
 	// 2. CN exit rejected by ExitPolicy keeps gate closed.
@@ -441,5 +446,36 @@ func TestMonitorExitRevokesOnDrift(t *testing.T) {
 	}
 	if st := gate.Status(); st.Mode != cage.GateClosed {
 		t.Fatalf("expected GateClosed after exit drift, got %q", st.Mode)
+	}
+}
+
+func TestBrowserEvidenceRequiredForMicroVMGrant(t *testing.T) {
+	cfg := offlineCageConfig(t)
+	for _, tc := range []struct {
+		name            string
+		legacy, running bool
+		observation     *BrowserObservation
+		pass            bool
+	}{
+		{"old guest", true, false, nil, false},
+		{"missing page sample", false, true, nil, false},
+		{"matching sample", false, true, &BrowserObservation{"UTC", "UTC", "en-US", []string{"en-US", "en"}}, true},
+		{"unexpected fallback", false, true, &BrowserObservation{"UTC", "UTC", "en-US", []string{"en-US", "zh-CN"}}, false},
+		{"timezone mismatch", false, true, &BrowserObservation{"Asia/Shanghai", "UTC", "en-US", []string{"en-US"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate, err := cage.NewEgressGate(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gate.Close("done")
+			h := &mockControlHarness{gate: gate, canaryStatus: "unreachable", faultOverrideOK: true, legacyBrowser: tc.legacy, browserRunning: tc.running, browser: tc.observation}
+			_, err = RunSafetyCheck(t.Context(), cfg, gate, NewGuestClient(h.dial), func(context.Context, cage.Config) (exitpolicy.Location, error) {
+				return exitpolicy.Location{IP: "8.8.8.8", CountryCode: "US", Timezone: "America/New_York", CheckedAt: time.Now()}, nil
+			}, "/private-canary")
+			if (err == nil) != tc.pass || (gate.Status().Mode == cage.GateOpen) != tc.pass {
+				t.Fatalf("gate=%s err=%v", gate.Status().Mode, err)
+			}
+		})
 	}
 }

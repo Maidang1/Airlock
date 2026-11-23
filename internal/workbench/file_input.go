@@ -470,8 +470,11 @@ func (s *Server) fileInputUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 	defer cancel()
-	r.Body = http.MaxBytesReader(w, r.Body, browserFileLimit)
-	result, err := s.guestFiles(ctx, target, "POST", "/upload?"+url.Values{"id": {id}, "name": {name}}.Encode(), r.Body, name)
+	body, ok := prepareUpload(w, r, name)
+	if !ok {
+		return
+	}
+	result, err := s.guestFiles(ctx, target, "POST", "/upload?"+url.Values{"id": {id}, "name": {name}}.Encode(), body, name)
 	if err != nil {
 		requestError(w, err)
 		return

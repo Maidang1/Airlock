@@ -37,7 +37,7 @@ case "$target" in
 esac
 
 encoded=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$target")
-if curl -fsS -X PUT "http://127.0.0.1:9222/json/new?url=$encoded" >/dev/null 2>&1; then
+if [ -f /run/airlock-browser-verified ] && curl -fsS -X PUT "http://127.0.0.1:9222/json/new?$encoded" >/dev/null 2>&1; then
   exit 0
 fi
 printf 'cage-open: 浏览器未就绪，请手动打开 %s\n' "$target" >&2

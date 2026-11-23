@@ -143,6 +143,12 @@ func (s *InitServer) handleProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	var out microvm.ProbeResult
 	out.BrowserRunning = s.ops.BrowserStatus().Running
+	if req.Stage == "boundary" {
+		out.BrowserStartGuard = true
+		if out.BrowserRunning {
+			out.Browser, _ = guestChrome.auditRunningBrowser(r.Context(), req.Timezone)
+		}
+	}
 
 	if req.Stage == "boundary" || req.Stage == "environment" {
 		tz := s.ops.ReadTimezoneEnv(req.Timezone)

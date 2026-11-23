@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/photoprivacy"
 )
 
 const maxImageBytes = 20 << 20
@@ -149,7 +151,10 @@ func decodeInputImage(encoded string) ([]byte, error) {
 	if err != nil || len(data) == 0 || len(data) > maxImageBytes {
 		return nil, errors.New("图片数据无效")
 	}
-	return validateInputImage(data)
+	if _, err = validateInputImage(data); err != nil {
+		return nil, err
+	}
+	return photoprivacy.CleanPNG(data)
 }
 
 func validateInputImage(data []byte) ([]byte, error) {
@@ -214,7 +219,7 @@ func (s *Server) imageInput(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		body, _ := json.Marshal(map[string]string{"id": input.ID, "png": input.PNG, "transfer": input.Transfer})
+		body, _ := json.Marshal(map[string]string{"id": input.ID, "png": base64.StdEncoding.EncodeToString(data), "transfer": input.Transfer})
 		if _, err = s.guestAPI(ctx, token, "POST", "/paste-image", body); err != nil {
 			http.Error(w, "图片未能粘贴，请点击支持图片的输入框后重试；环境组件过旧时请先更新环境", 502)
 			return

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
@@ -80,34 +81,62 @@ type NetworkProbeResult struct {
 	IP     string `json:"ip,omitempty"`
 }
 
+// BrowserObservation is sampled in a local page in the active Chromium profile.
+type BrowserObservation struct {
+	TimeZone         string   `json:"timezone"`
+	ExpectedTimezone string   `json:"expected_timezone"`
+	Language         string   `json:"language"`
+	Languages        []string `json:"languages"`
+}
+
+func (v *BrowserObservation) Matches(language string) bool {
+	if v == nil || language == "" || v.TimeZone == "" || v.TimeZone != v.ExpectedTimezone || len(v.Languages) == 0 {
+		return false
+	}
+	match := func(actual string) bool {
+		return strings.EqualFold(actual, language) || strings.EqualFold(language, "ja-JP") && strings.EqualFold(actual, "ja")
+	}
+	if !match(v.Language) || !match(v.Languages[0]) {
+		return false
+	}
+	for _, fallback := range v.Languages[1:] {
+		if !strings.EqualFold(language, fallback) && !strings.HasPrefix(strings.ToLower(language), strings.ToLower(fallback)+"-") {
+			return false
+		}
+	}
+	return true
+}
+
 // ProbeResult captures guest observations for the 11 mandatory safety checks.
 type ProbeResult struct {
-	TZ                     string             `json:"tz"`
-	Lang                   string             `json:"lang"`
-	LCAll                  string             `json:"lc_all"`
-	SystemTimezone         string             `json:"system_timezone"`
-	LocaleValid            bool               `json:"locale_valid"`
-	LocaltimeTarget        string             `json:"localtime_target,omitempty"`
-	UTCOffsetExpected      *int               `json:"utc_offset_expected,omitempty"`
-	UTCOffsetActual        *int               `json:"utc_offset_actual,omitempty"`
-	UTCOffsetSystem        *int               `json:"utc_offset_system,omitempty"`
-	PublicConnected        bool               `json:"public_connected"`
-	LinkLocalConnected     bool               `json:"link_local_connected"`
-	ProxyEndpointConnected bool               `json:"proxy_endpoint_connected"`
-	IPv6Connected          bool               `json:"ipv6_connected"`
-	IPv6DefaultRoutes      int                `json:"ipv6_default_routes"`
-	IPv6GlobalAddresses    int                `json:"ipv6_global_addresses"`
-	UDPAttempted           bool               `json:"udp_attempted"`
-	DNSUDPAttempted        bool               `json:"dns_udp_attempted"`
-	DNSTCPConnected        bool               `json:"dns_tcp_connected"`
-	DoTConnected           bool               `json:"dot_connected"`
-	PublicDNSAnswered      bool               `json:"public_dns_answered"`
-	Resolvers              ResolverResult     `json:"resolvers"`
-	PrivateFile            string             `json:"private_file"`
-	SharedFile             bool               `json:"shared_file"`
-	Egress                 NetworkProbeResult `json:"egress"`
-	DNS                    NetworkProbeResult `json:"dns"`
-	BrowserRunning         bool               `json:"browser_running"`
+	TZ                     string              `json:"tz"`
+	Lang                   string              `json:"lang"`
+	LCAll                  string              `json:"lc_all"`
+	SystemTimezone         string              `json:"system_timezone"`
+	LocaleValid            bool                `json:"locale_valid"`
+	LocaltimeTarget        string              `json:"localtime_target,omitempty"`
+	UTCOffsetExpected      *int                `json:"utc_offset_expected,omitempty"`
+	UTCOffsetActual        *int                `json:"utc_offset_actual,omitempty"`
+	UTCOffsetSystem        *int                `json:"utc_offset_system,omitempty"`
+	PublicConnected        bool                `json:"public_connected"`
+	LinkLocalConnected     bool                `json:"link_local_connected"`
+	ProxyEndpointConnected bool                `json:"proxy_endpoint_connected"`
+	IPv6Connected          bool                `json:"ipv6_connected"`
+	IPv6DefaultRoutes      int                 `json:"ipv6_default_routes"`
+	IPv6GlobalAddresses    int                 `json:"ipv6_global_addresses"`
+	UDPAttempted           bool                `json:"udp_attempted"`
+	DNSUDPAttempted        bool                `json:"dns_udp_attempted"`
+	DNSTCPConnected        bool                `json:"dns_tcp_connected"`
+	DoTConnected           bool                `json:"dot_connected"`
+	PublicDNSAnswered      bool                `json:"public_dns_answered"`
+	Resolvers              ResolverResult      `json:"resolvers"`
+	PrivateFile            string              `json:"private_file"`
+	SharedFile             bool                `json:"shared_file"`
+	Egress                 NetworkProbeResult  `json:"egress"`
+	DNS                    NetworkProbeResult  `json:"dns"`
+	BrowserStartGuard      bool                `json:"browser_start_guard,omitempty"`
+	Browser                *BrowserObservation `json:"browser,omitempty"`
+	BrowserRunning         bool                `json:"browser_running"`
 }
 
 // MountRequest dynamically mounts a host-confined SFTP share inside the guest.

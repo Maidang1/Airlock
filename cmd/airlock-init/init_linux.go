@@ -480,27 +480,31 @@ func (o *linuxHostOps) UnmountPath(_ context.Context, req microvm.UnmountRequest
 	return nil
 }
 
+const browserVerifiedFile = "/run/airlock-browser-verified"
+
 func (o *linuxHostOps) StartBrowser(ctx context.Context, req microvm.BrowserStartRequest) (microvm.BrowserStatusResponse, error) {
 	o.browserOp.Lock()
 	defer o.browserOp.Unlock()
 	o.mu.Lock()
 	if o.chromeCmd != nil && o.chromeCmd.Process != nil {
 		st := o.browserStatusLocked()
-		o.mu.Unlock()
-		return st, nil
+		if st.Running {
+			o.mu.Unlock()
+			return st, nil
+		}
 	}
 	browserUser := o.browserUser
-	tz := req.Timezone
-	if tz == "" {
-		tz = o.tz
-	}
-	lang := req.Language
-	if lang == "" {
-		lang = o.lang
+	tz, lang := o.tz, o.lang
+	if (req.Timezone != "" && req.Timezone != tz) || (req.Language != "" && !strings.EqualFold(req.Language, lang)) {
+		o.mu.Unlock()
+		return microvm.BrowserStatusResponse{}, errors.New("浏览器启动设置与客机配置不一致")
 	}
 	locale := o.locale
 	o.mu.Unlock()
 
+	if err := os.Remove(browserVerifiedFile); err != nil && !os.IsNotExist(err) {
+		return microvm.BrowserStatusResponse{}, err
+	}
 	width, height := req.Width, req.Height
 	if width <= 0 || height <= 0 {
 		width, height = 1440, 900
@@ -559,7 +563,7 @@ func (o *linuxHostOps) StartBrowser(ctx context.Context, req microvm.BrowserStar
 		fmt.Sprintf("--window-size=%d,%d", width, height),
 		"--lang="+lang,
 		"--accept-lang="+lang,
-		targetURL,
+		initialPage,
 	)
 	chrome.Env = env
 	chrome.Stdout, chrome.Stderr = os.Stdout, os.Stderr
@@ -579,6 +583,17 @@ func (o *linuxHostOps) StartBrowser(ctx context.Context, req microvm.BrowserStar
 		return microvm.BrowserStatusResponse{}, errors.New("Chromium did not open its control port")
 	}
 
+	err := guestChrome.verifyBrowserStart(ctx, tz, lang, targetURL)
+	if err == nil {
+		err = os.WriteFile(browserVerifiedFile, []byte("verified\n"), 0644)
+	}
+	if err != nil {
+		_ = chrome.Process.Kill()
+		_ = chrome.Wait()
+		_ = wm.Process.Kill()
+		_ = vnc.Process.Kill()
+		return microvm.BrowserStatusResponse{}, err
+	}
 	o.mu.Lock()
 	o.vncCmd = vnc
 	o.wmCmd = wm
@@ -590,6 +605,7 @@ func (o *linuxHostOps) StartBrowser(ctx context.Context, req microvm.BrowserStar
 		_ = chrome.Wait()
 		o.mu.Lock()
 		if o.chromeCmd == chrome {
+			_ = os.Remove(browserVerifiedFile)
 			o.chromeCmd = nil
 		}
 		o.mu.Unlock()
@@ -603,6 +619,7 @@ func (o *linuxHostOps) StopBrowser(_ context.Context) error {
 	o.browserOp.Lock()
 	defer o.browserOp.Unlock()
 	o.mu.Lock()
+	_ = os.Remove(browserVerifiedFile)
 	chrome := o.chromeCmd
 	wm := o.wmCmd
 	vnc := o.vncCmd

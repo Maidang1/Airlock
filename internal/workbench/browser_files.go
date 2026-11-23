@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sylvinus/agent-vm/internal/photoprivacy"
 	"github.com/sylvinus/agent-vm/internal/usererror"
 )
 
@@ -69,8 +70,21 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := url.Values{"id": {id}, "name": {name}}
-	r.Body = http.MaxBytesReader(w, r.Body, browserFileLimit)
-	s.proxyBrowserFile(w, r, token, "POST", "/upload-file?"+query.Encode(), r.Body)
+	body, ok := prepareUpload(w, r, name)
+	if !ok {
+		return
+	}
+	s.proxyBrowserFile(w, r, token, "POST", "/upload-file?"+query.Encode(), body)
+}
+
+func prepareUpload(w http.ResponseWriter, r *http.Request, name string) (io.Reader, bool) {
+	body, size, err := photoprivacy.Prepare(name, http.MaxBytesReader(w, r.Body, browserFileLimit), r.ContentLength)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return nil, false
+	}
+	r.ContentLength = size
+	return body, true
 }
 
 func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token, method, path string, body io.Reader) {

@@ -57,7 +57,16 @@ func TestImageInputAuthenticationAndDestination(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	}))
-	body := `{"target":"browser","id":"tab-1","png":"` + testPNG(t) + `"}`
+	// A pasted PNG must arrive without its original text chunks, including
+	// when this path wraps it back into browser-agent JSON.
+	raw, _ := base64.StdEncoding.DecodeString(testPNG(t))
+	payload := []byte("tEXtComment\x00GPSLatitude=31.2")
+	chunk := binary.BigEndian.AppendUint32(nil, uint32(len(payload)-4))
+	chunk = append(chunk, payload...)
+	chunk = binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(payload))
+	tagged := append(bytes.Clone(raw[:len(raw)-12]), chunk...)
+	tagged = append(tagged, raw[len(raw)-12:]...)
+	body := `{"target":"browser","id":"tab-1","png":"` + base64.StdEncoding.EncodeToString(tagged) + `"}`
 	path := "/api/input/image"
 	if w := request(s, "POST", path, s.origin, body, false); w.Code != 401 {
 		t.Fatal(w.Code)

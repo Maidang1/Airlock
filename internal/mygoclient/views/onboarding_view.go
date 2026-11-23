@@ -415,7 +415,7 @@ func safetyStatusLabel(snap core.Snapshot) string {
 	switch g.Mode {
 	case "open":
 		if snap.Status.Safety.ExitIP != "" {
-			return "已放行（出口 " + snap.Status.Safety.ExitIP + "）"
+			return "已放行（检测站出口 " + snap.Status.Safety.ExitIP + "）"
 		}
 		return "已放行"
 	case "checking":

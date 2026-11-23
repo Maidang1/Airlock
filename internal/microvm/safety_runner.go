@@ -117,14 +117,25 @@ func RunSafetyCheck(ctx context.Context, cfg cage.Config, gate *cage.EgressGate,
 		setCheck("guest_settings", cage.CheckFailed, fmt.Sprintf("客机时区或语言不匹配（tz=%q, lang=%q, valid=%t）", boundary.TZ, boundary.Lang, boundary.LocaleValid), "重新同步时区与 Locale")
 	}
 
-	if cfg.BrowserLanguage != "" && boundary.LocaleValid && boundary.Lang == cfg.Locale && boundary.TZ == cfg.Timezone {
-		modeNote := "按需浏览器未启动，已锁定对齐后的时区与语言参数"
-		if boundary.BrowserRunning {
-			modeNote = "隔离浏览器运行中，时区与语言已与出口配置对齐"
+	switch {
+	case !boundary.BrowserStartGuard:
+		setCheck("browser_settings", cage.CheckUnknown, "客机缺少页面验证能力", "更新 MicroVM 镜像后重新检测")
+	case !boundary.BrowserRunning:
+		// The required check attests to the enforced launch gate. The page
+		// observation is explicitly pending until a renderer exists.
+		for i := range report.Checks {
+			if report.Checks[i].ID == "browser_settings" {
+				report.Checks[i].Title = "浏览器启动前检查"
+			}
 		}
-		setCheck("browser_settings", cage.CheckPassed, modeNote, "")
-	} else {
-		setCheck("browser_settings", cage.CheckFailed, "浏览器目标语言或时区未正确配置", "检查浏览器语言与时区配置")
+		setCheck("browser_settings", cage.CheckPassed, "客机将在页面设置匹配后打开请求的网址", "")
+		report.Checks = append(report.Checks, cage.SafetyCheck{ID: "browser_page_observation", Title: "浏览器页面时区与语言", State: cage.CheckUnknown, Evidence: "采样时浏览器未启动，页面待验证", CheckedAt: time.Now()})
+	case boundary.Browser == nil:
+		setCheck("browser_settings", cage.CheckUnknown, "未取得浏览器本地页面的时区与首选语言", "检查浏览器后重新检测")
+	case !boundary.Browser.Matches(cfg.BrowserLanguage):
+		setCheck("browser_settings", cage.CheckFailed, "浏览器页面时区或首选语言与配置不一致", "检查浏览器语言与时区配置")
+	default:
+		setCheck("browser_settings", cage.CheckPassed, "已读取实际页面的时区和首选语言，与当前配置一致", "")
 	}
 
 	if hostCanaryPath == "" {
@@ -189,7 +200,7 @@ func RunSafetyCheck(ctx context.Context, cfg cage.Config, gate *cage.EgressGate,
 		if state != cage.CheckPassed {
 			remedy = "切换符合地理围栏与非中国大陆要求的代理节点"
 		}
-		setCheck("exit_consistency", state, msg, remedy)
+		setCheck("exit_consistency", state, "检测站出口采样："+msg, remedy)
 	}
 
 	if err := gate.Grant(report); err != nil {

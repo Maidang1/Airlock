@@ -22,6 +22,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/photoprivacy"
 )
 
 const clipboardWireLimit = 30 << 20
@@ -392,6 +393,13 @@ func (s *Server) sharedClipboard(w http.ResponseWriter, r *http.Request) {
 			}
 			payload.Files, _ = json.Marshal(paths)
 		}
+		if payload.PNG != "" {
+			data, err := decodeInputImage(payload.PNG)
+			if err != nil {
+				return
+			}
+			payload.PNG = base64.StdEncoding.EncodeToString(data)
+		}
 		if writeGuest(payload) != nil {
 			return
 		}
@@ -456,15 +464,30 @@ func (s *Server) clipboardArchive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "传递剪贴板文件失败", 502)
 		return
 	}
-	cmd.Stdin = http.MaxBytesReader(w, r.Body, 201<<30)
+	input := http.MaxBytesReader(w, r.Body, 201<<30)
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	cmd.Stdin = reader
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		http.Error(w, "传递剪贴板文件失败", 502)
 		return
 	}
+	cleaned := make(chan error, 1)
+	go func() {
+		err := photoprivacy.CleanArchive(writer, input)
+		writer.CloseWithError(err)
+		cleaned <- err
+	}()
 	data, err := io.ReadAll(io.LimitReader(out, 65537))
 	out.Close()
+	reader.Close()
+	input.Close()
 	finished := cmd.Wait()
+	if cleanErr := <-cleaned; cleanErr != nil {
+		http.Error(w, cleanErr.Error(), http.StatusUnprocessableEntity)
+		return
+	}
 	var result struct {
 		Paths []string `json:"paths"`
 	}
@@ -610,6 +633,9 @@ func ClipboardFilesForConnection(configPath, connectionID, operation string, arg
 		return nil, errors.New("剪贴板文件传递中断，请重新复制")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnprocessableEntity {
+		return nil, errors.New("剪贴板文件未传入；请将照片导出为不超过 64 MiB 的 JPEG 或 PNG，并确认所选文件可读")
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, errors.New("剪贴板文件传递失败，请重新复制")
 	}

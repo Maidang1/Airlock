@@ -388,7 +388,7 @@ func (r *RootView) renderTopToolbar(c *ui.Context, pal Palette, snap core.Snapsh
 				gateBtn.Menu(func(m *ui.Menu) {
 					m.Item("出口门控：" + safetyStatusLabel(snap)).Disabled(true)
 					if snap.Status.Safety.ExitIP != "" {
-						m.Item("公网出口 IP：" + snap.Status.Safety.ExitIP).Disabled(true)
+						m.Item("检测站观测到的出口 IP：" + snap.Status.Safety.ExitIP).Disabled(true)
 					}
 					m.Item("UDP / IPv6 默认阻断 · 断网防直连").Disabled(true)
 					m.Separator()

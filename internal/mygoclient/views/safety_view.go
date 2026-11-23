@@ -93,7 +93,7 @@ func (r *RootView) renderSafetyView(c *ui.Context, pal Palette, snap core.Snapsh
 		ui.Column(c).Gap(14).FillWidth().Children(func() {
 			Card(c, pal, func() {
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
-					SectionHeading(c, pal, "隔离网络与安全检查", "确保所有客机流量强制经由受管出口，杜绝直连泄露")
+					SectionHeading(c, pal, "隔离网络与安全检查", "查看上游代理、检测站出口采样和客机隔离检查结果")
 					if gate != nil && gate.Mode == "open" {
 						PillBadge(c, "安全门控：已放行", pal.Success, pal.SuccessSoft)
 					} else {
@@ -108,7 +108,11 @@ func (r *RootView) renderSafetyView(c *ui.Context, pal Palette, snap core.Snapsh
 					if exitIP == "" {
 						exitIP = "未验证 / 已阻断"
 					}
-					KeyValueRow(c, pal, "已验证出口 IP", exitIP)
+					if snap.ProxyLoaded && snap.Proxy.Selected != "" {
+						KeyValueRow(c, pal, "所选上游节点", selectedProxyNodeName(snap.Proxy))
+						InsetDivider(c, pal)
+					}
+					KeyValueRow(c, pal, "检测站观测到的出口 IP", exitIP)
 					if loc := snap.Status.Location; loc != nil && loc.IP != "" {
 						InsetDivider(c, pal)
 						KeyValueRow(c, pal, "地理与语言环境", fmt.Sprintf("%s (%s) · %s · %s", loc.Country, loc.CountryCode, loc.Timezone, loc.Locale))
