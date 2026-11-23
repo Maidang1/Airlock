@@ -232,7 +232,6 @@ func (r *RootView) renderWorkbenchContent(c *ui.Context, pal Palette, snap core.
 	// Manage macOS guest frame WebSockets only when the browser view is visible.
 	wantMacBrowser := snap.Status.Ready && snap.Status.VMRunning && snap.Status.GuestSystem == "macos" && activeNav == NavBrowser
 	r.MacBrowser.EnsureRunning(context.Background(), wantMacBrowser)
-	r.MacClaude.EnsureRunning(context.Background(), false)
 
 	shellRoot := ui.Column(c).Fill().Background(pal.ShellBg)
 	shellRoot.Children(func() {
@@ -284,29 +283,6 @@ func (r *RootView) renderWorkbenchContent(c *ui.Context, pal Palette, snap core.
 			})
 		})
 	})
-}
-
-func navTitle(nav string) string {
-	switch nav {
-	case NavBrowser:
-		return "隔离浏览器"
-	case NavProxy:
-		return "网络代理与节点（Mihomo）"
-	case NavSafety:
-		return "安全检查与出口"
-	case NavClaudeAccounts:
-		return "Claude 账号调度"
-	case NavTailscale:
-		return "Tailscale 私网"
-	case NavRemoteHosts:
-		return "远程 Cloud SSH"
-	case NavBrowserMgmt:
-		return "保险箱与文件管理"
-	case NavSettings:
-		return "通用、资源与诊断"
-	default:
-		return "项目工作台"
-	}
 }
 
 func (r *RootView) activeTerminalSummary(snap core.Snapshot) (core.TerminalSummary, bool) {

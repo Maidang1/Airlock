@@ -14,22 +14,6 @@ stage=$(mktemp -d "$base/.cage-browser.XXXXXXXX")
 volume="$stage/volume"
 trap 'if mount | grep -Fq " on $volume ("; then hdiutil detach "$volume" >/dev/null; fi; rm -rf "$stage"' EXIT
 umask 022
-verify() {
-    [[ $(shasum -a 256 "$1" | cut -d' ' -f1) == "$2" ]] || { echo "Unexpected package digest: $1" >&2; exit 1; }
-}
-if [[ ! -x $tools/editor/lib/node ]]; then
-    mkdir -p "$stage/tools/editor" "$tools"
-    cp "$media/editor.tgz" "$stage/"
-    verify "$stage/editor.tgz" "$CAGE_MACOS_EDITOR_SHA256"
-    tar -xzf "$stage/editor.tgz" -C "$stage/tools/editor" --no-same-owner --strip-components 1
-    "$stage/tools/editor/lib/node" --version
-    [[ ! -L $tools/editor ]] || exit 1
-    if [[ -e $tools/editor ]]; then mv "$tools/editor" "$stage/previous-editor"; fi
-    if ! mv "$stage/tools/editor" "$tools/editor"; then
-        if [[ -d $stage/previous-editor ]]; then mv "$stage/previous-editor" "$tools/editor"; fi
-        exit 1
-    fi
-fi
 app='/Applications/Google Chrome.app'
 requirement='anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"'
 if [[ ! -e $app || ${2:-} == --update-tools ]]; then
@@ -60,7 +44,6 @@ fi
 codesign --verify --strict -R="$requirement" "$app"
 sources=$(cd "$(dirname "$0")" && pwd)
 install -m 644 "$sources/macos-browser.mjs" "$base/cage-macos-browser.mjs"
-install -m 755 "$sources/cage-macos-editor" "$base/cage-macos-editor"
 if [[ -f "$media/native-browser/macos-native-browser.mjs" ]]; then
     cp -R "$media/native-browser" "$stage/controller"
 else

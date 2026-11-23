@@ -26,7 +26,6 @@ cp "$INIT_BIN" "$BUILD_CTX/airlock-init"
 cp "$ROOT_DIR/internal/cage/claude-account.py" "$BUILD_CTX/claude-account.py"
 cp "$ROOT_DIR/internal/cage/client_runtime.py" "$BUILD_CTX/client_runtime.py"
 cp "$ROOT_DIR/scripts/data/cage-open-microvm.sh" "$BUILD_CTX/cage-open-microvm.sh"
-cp "$ROOT_DIR/scripts/data/cage-microvm-editor" "$BUILD_CTX/cage-microvm-editor"
 
 cat >"$BUILD_CTX/Dockerfile" <<'EOF'
 FROM node:22-bookworm-slim AS node-runtime
@@ -72,8 +71,6 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
   && npm --version \
   && npm install -g --engine-strict @anthropic-ai/claude-code@2.1.329 \
   && claude --version \
-  && npm install -g --engine-strict code-server \
-  && code-server --version \
   && npm cache clean --force
 
 RUN sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen \
@@ -99,8 +96,7 @@ RUN printf '%s\n' virtio_console virtio_net vmw_vsock_virtio_transport virtio_ba
 COPY claude-account.py /usr/local/bin/cage-claude-account
 COPY client_runtime.py /usr/local/bin/client_runtime.py
 COPY cage-open-microvm.sh /usr/local/bin/cage-open
-COPY cage-microvm-editor /usr/local/bin/cage-microvm-editor
-RUN chmod 0755 /usr/local/bin/cage-claude-account /usr/local/bin/cage-open /usr/local/bin/cage-microvm-editor \
+RUN chmod 0755 /usr/local/bin/cage-claude-account /usr/local/bin/cage-open \
   && chmod 0644 /usr/local/bin/client_runtime.py \
   && install -d -m 0755 /usr/local/lib/cage-claude-bin \
   && printf '#!/bin/sh\nexec /usr/local/bin/cage-claude-account run "$CAGE_CLAUDE_ACCOUNT_ID" "$@"\n' > /usr/local/lib/cage-claude-bin/claude \

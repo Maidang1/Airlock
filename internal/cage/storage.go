@@ -634,10 +634,6 @@ func claimStorageTarget(dir, id string) error {
 	return errors.Join(err, f.Close())
 }
 
-func recoverStorage(profile string) error {
-	return recoverStorageWithRuntime(context.Background(), profile, nil)
-}
-
 func recoverStorageWithRuntime(ctx context.Context, profile string, runtime StorageRuntime) error {
 	journal := filepath.Join(profile, pendingFile)
 	b, err := os.ReadFile(journal)

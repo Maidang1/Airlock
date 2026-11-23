@@ -505,8 +505,6 @@ func (s *Server) microVMBrowserAPI(ctx context.Context, method, path string, bod
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"product": version.Product, "protocolVersion": version.ProtocolVersion})
-	case "/editor", "/editor-restart":
-		return s.microVMEditor(ctx, tr, path == "/editor-restart", input.Workspace)
 	default:
 		return nil, errors.New("此浏览器操作尚未接入 MicroVM 开发环境")
 	}

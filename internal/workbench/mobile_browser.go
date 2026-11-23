@@ -53,14 +53,11 @@ func (p *mobilePairing) pairedRequestLocked(r *http.Request) bool {
 func (s *Server) mobileSurfaceRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /api/mobile/browser/favorites", s.serveFavorites)
 	mux.HandleFunc("POST /api/mobile/browser/favorites", s.serveFavorites)
-	for _, surface := range []phoneSurface{phoneBrowser, phoneDesktop} {
-		route := "/api/mobile/" + string(surface)
-		handle := func(w http.ResponseWriter, r *http.Request) { s.phoneSurfaceRequest(surface, w, r) }
-		mux.HandleFunc("POST "+route+"/open", handle)
-		mux.HandleFunc("GET "+route+"/{id}/frame", handle)
-		mux.HandleFunc("POST "+route+"/{id}/action", handle)
-		mux.HandleFunc("POST "+route+"/{id}/close", handle)
-	}
+	handle := func(w http.ResponseWriter, r *http.Request) { s.phoneSurfaceRequest(phoneBrowser, w, r) }
+	mux.HandleFunc("POST /api/mobile/browser/open", handle)
+	mux.HandleFunc("GET /api/mobile/browser/{id}/frame", handle)
+	mux.HandleFunc("POST /api/mobile/browser/{id}/action", handle)
+	mux.HandleFunc("POST /api/mobile/browser/{id}/close", handle)
 }
 
 // Keep the private guest profile stable across reconnects to the same enrollment.

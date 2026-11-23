@@ -14,7 +14,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 		action = "tabs"
 	}
 	switch action {
-	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload", "editor", "editor-restart", "download-retry", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "settings", "extensions", "internal-page", "info":
+	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload", "download-retry", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "settings", "extensions", "internal-page", "info":
 	default:
 		http.NotFound(w, r)
 		return
@@ -33,7 +33,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, errJobsClosed):
 			status = http.StatusServiceUnavailable
-		case errors.Is(err, errBrowserNotReady), errors.Is(err, errBrowserBusy):
+		case errors.Is(err, errBrowserNotReady):
 			status = http.StatusConflict
 		case errors.As(err, &inputError):
 			status = http.StatusBadRequest

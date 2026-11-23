@@ -19,6 +19,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/version"
 )
 
+const MacOSNode = "/usr/local/libexec/cage-node-v24.22.2/bin/node"
 const MacOSBrowserTools = "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0"
 const MacOSCLIRuntime = "/usr/local/libexec/cage-cli-runtime-2.1.311-py3.13.18-git2.56.0"
 
@@ -128,7 +129,7 @@ func RequiredNativeComponents(kit, system string) (NativeComponentManifest, erro
 	manifest.Revision = hex.EncodeToString(digest.Sum(nil))
 	manifest.Tools = map[string]string{"chromium": "系统维护的 Chrome / Edge", "code_server": "261c84cb1eddf11235f9e2c921425e9663fbe556"}
 	if system == MacOS {
-		manifest.Tools = map[string]string{"chromium": "Google Chrome 稳定版", "code_server": "4.145.0", "claude": "官方最新版（下载时解析）", "node": "24.22.2", "python": "3.13.18", "git": "2.56.0", "gh": "2.103.3"}
+		manifest.Tools = map[string]string{"chromium": "Google Chrome 稳定版", "claude": "官方最新版（下载时解析）", "node": "24.22.2", "python": "3.13.18", "git": "2.56.0", "gh": "2.103.3"}
 	} else {
 		var dependencies map[string]struct {
 			Version string `json:"version"`
@@ -173,7 +174,6 @@ func nativeComponentTarget(source, system string) string {
 		"cage-finish-initial-setup":       "/usr/local/libexec/cage-finish-initial-setup",
 		"cage-macos-ipv6-check":           "/usr/local/libexec/cage-macos-ipv6-check",
 		"macos-browser.mjs":               "/usr/local/libexec/cage-macos-browser.mjs",
-		"cage-macos-editor":               "/usr/local/libexec/cage-macos-editor",
 		"enable-macos-screensharing.sh":   "/usr/local/libexec/cage-enable-screensharing",
 		"register-macos-claude-window.sh": "/usr/local/libexec/cage-register-claude-window",
 		"register-macos-clipboard.sh":     "/usr/local/libexec/cage-register-clipboard",

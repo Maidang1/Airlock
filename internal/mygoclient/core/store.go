@@ -38,7 +38,6 @@ type Snapshot struct {
 	Terminals           []TerminalSummary
 	CLISessions         []CLISessionSummary
 	ClaudePanel         ClaudePanelView
-	ClaudeDesktop       ClaudeDesktopState
 	Tailscale           TailnetStatus
 	Hosts               []HostProfile
 	Vault               VaultData
@@ -58,12 +57,12 @@ type Snapshot struct {
 type Store struct {
 	client *ControllerClient
 
-	mu           sync.RWMutex
-	snapshot     Snapshot
-	invalidate   func()
-	onToast      func(level, message string)
-	onPrefs      func(ClientPreferences)
-	onUnlocked   func()
+	mu                  sync.RWMutex
+	snapshot            Snapshot
+	invalidate          func()
+	onToast             func(level, message string)
+	onPrefs             func(ClientPreferences)
+	onUnlocked          func()
 	cancel              context.CancelFunc
 	refreshCh           chan struct{}
 	browserSSEMu        sync.Mutex
@@ -530,7 +529,7 @@ func (s *Store) refreshSecondary(ctx context.Context, ready, vmRunning bool) {
 		favs       Favorites
 
 		hasSettings, hasAppearance, hasProxy, hasResources, hasBuild, hasDiag, hasMobile, hasFavs bool
-		proxyErr                                                                                error
+		proxyErr                                                                                  error
 	)
 
 	fetch := func(path string, target any, flag *bool) {
@@ -566,14 +565,13 @@ func (s *Store) refreshSecondary(ctx context.Context, ready, vmRunning bool) {
 		cliResp       struct {
 			Sessions []CLISessionSummary `json:"sessions"`
 		}
-		claudePanel   ClaudePanelView
-		claudeDesktop ClaudeDesktopState
-		browserTabs   BrowserTabsView
-		tailnet       TailnetStatus
-		desktopReqs   struct {
+		claudePanel ClaudePanelView
+		browserTabs BrowserTabsView
+		tailnet     TailnetStatus
+		desktopReqs struct {
 			Requests []DesktopFileRequest `json:"requests"`
 		}
-		hasTerms, hasCLI, hasClaude, hasClaudeDesktop, hasTabs, hasTailnet, hasDesktopReqs bool
+		hasTerms, hasCLI, hasClaude, hasTabs, hasTailnet, hasDesktopReqs bool
 	)
 
 	wg.Add(3)
@@ -582,9 +580,8 @@ func (s *Store) refreshSecondary(ctx context.Context, ready, vmRunning bool) {
 	go fetch("/api/claude-accounts", &claudePanel, &hasClaude)
 
 	if vmRunning || ready {
-		wg.Add(4)
+		wg.Add(3)
 		go fetch("/api/browser/tabs", &browserTabs, &hasTabs)
-		go fetch("/api/claude-desktop", &claudeDesktop, &hasClaudeDesktop)
 		go fetch("/api/tailscale", &tailnet, &hasTailnet)
 		go fetch("/api/input/files/desktop/requests", &desktopReqs, &hasDesktopReqs)
 	}
@@ -627,9 +624,6 @@ func (s *Store) refreshSecondary(ctx context.Context, ready, vmRunning bool) {
 	}
 	if hasClaude {
 		s.snapshot.ClaudePanel = claudePanel
-	}
-	if hasClaudeDesktop {
-		s.snapshot.ClaudeDesktop = claudeDesktop
 	}
 	if hasTabs {
 		s.snapshot.BrowserTabs = browserTabs

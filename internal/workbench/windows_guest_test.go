@@ -87,8 +87,8 @@ func TestWindowsBrowserRegistrationRequiresInstalledRuntime(t *testing.T) {
 	s.windowsState.Browser = windowsBrowserState{Installed: true, NetworkConfigured: true, EditorInstalled: true}
 	s.windowsState.Components = map[string]windowsComponentState{"browser": {Installed: true, Ready: true}, "editor": {Installed: true, Ready: true}, "project-mount": {Installed: true, Ready: true}}
 	available = s.windowsCapabilitiesLocked()["available"].(map[string]bool)
-	if !available["browser"] || !available["editor"] {
-		t.Fatal("installed runtime should be startable before its first window opens")
+	if !available["browser"] || available["editor"] {
+		t.Fatal("installed browser should be startable without advertising the retired editor")
 	}
 	if s.windowsCapabilitiesLocked()["browser_running"] != false {
 		t.Fatal("an unopened browser was reported running")

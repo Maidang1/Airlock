@@ -114,7 +114,7 @@ plutil() {
 	if arch == "x86_64" {
 		packageArch, nodeArch, rustArch = "amd64", "x64", "x86_64"
 	}
-	for _, target := range []string{"macos-" + packageArch + ".tar.gz", "darwin-" + nodeArch + ".tar.gz", "/darwin-" + nodeArch + "/claude", "uv-" + rustArch + "-apple-darwin", "macOS_" + packageArch + ".zip"} {
+	for _, target := range []string{"darwin-" + nodeArch + ".tar.gz", "/darwin-" + nodeArch + "/claude", "uv-" + rustArch + "-apple-darwin", "macOS_" + packageArch + ".zip"} {
 		if !strings.Contains(string(requests), target) {
 			t.Fatalf("wrong native package selection for %s: missing %s\n%s", arch, target, requests)
 		}
@@ -122,7 +122,7 @@ plutil() {
 	if strings.Count(string(requests), " macos-cli-claude ") != 1 {
 		t.Fatal("completed CLI package was fetched again on retry")
 	}
-	for _, name := range []string{"editor.tgz", "node.tgz", "chrome.dmg", "macos-cli-claude", "macos-cli-uv.tar.gz", "macos-cli-python.tar.gz", "macos-cli-git.tar.gz"} {
+	for _, name := range []string{"node.tgz", "chrome.dmg", "macos-cli-claude", "macos-cli-uv.tar.gz", "macos-cli-python.tar.gz", "macos-cli-git.tar.gz"} {
 		if !strings.Contains(string(requests), " "+name+" ") || !strings.Contains(string(output), "CAGE_HOST_BYTES "+name+" 7 7") {
 			t.Fatalf("component bypassed host download helper: %s\n%s", name, requests)
 		}

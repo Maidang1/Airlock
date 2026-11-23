@@ -27,7 +27,7 @@ sudo tee /etc/systemd/system/cage-memory.service >/dev/null <<'UNIT'
 [Unit]
 Description=Cage compressed memory reserve
 After=systemd-modules-load.service
-Before=cage-browser.service cage-editor.service
+Before=cage-browser.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes

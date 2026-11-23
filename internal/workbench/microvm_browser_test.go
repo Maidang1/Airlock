@@ -745,9 +745,8 @@ func TestMicroVMCookiesPort(t *testing.T) {
 	}
 }
 
-// Settings and internal pages open the genuine Chromium pages; the editor
-// reports the image state honestly instead of a misleading failure.
-func TestMicroVMSettingsInternalAndEditor(t *testing.T) {
+// Settings and internal pages open the genuine Chromium pages.
+func TestMicroVMSettingsAndInternalPages(t *testing.T) {
 	s := testServer(t)
 	s.ready = true
 	f := newFakeMicroVMBrowser(t, s)
@@ -795,64 +794,6 @@ func TestMicroVMSettingsInternalAndEditor(t *testing.T) {
 	w = request(s, "POST", "/api/browser/info", s.origin, `{}`, true)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"product"`) {
 		t.Fatal(w.Code, w.Body)
-	}
-
-	// Editor: the guest launcher answers with its login cookie; the host
-	// plants it via CDP and opens the editor tab. Call the dispatch directly
-	// because the HTTP entry first validates a host-side workspace.
-	f.scriptReply = func(script string) (string, error) {
-		if strings.Contains(script, "/usr/local/bin/cage-microvm-editor ensure") ||
-			strings.Contains(script, "/usr/local/bin/cage-microvm-editor restart") {
-			return `{"url":"http://127.0.0.1:18080/?folder=%2Fworkspace%2Fproject-x","cookie":"abc","cookie_name":"code-server"}`, nil
-		}
-		if strings.Contains(script, "test -x /usr/local/bin/cage-microvm-editor") {
-			return "cage-editor-ok", nil
-		}
-		return "cage-editor-missing", nil
-	}
-	data, err := s.microVMBrowserAPI(context.Background(), "POST", "/editor", []byte(`{"workspace":"/workspace/project-x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `"kind":"editor"`) {
-		t.Fatal(string(data))
-	}
-	if !strings.Contains(f.dumpBrowserCalls(), "Storage.setCookies") {
-		t.Fatal("editor must plant the login cookie", f.dumpBrowserCalls())
-	}
-
-	// editor-restart asks the launcher for a fresh instance.
-	if _, err = s.microVMBrowserAPI(context.Background(), "POST", "/editor-restart", []byte(`{"workspace":"/workspace/project-x"}`)); err != nil {
-		t.Fatal(err)
-	}
-	f.mu.Lock()
-	scripts := strings.Join(f.scripts, ";;")
-	f.mu.Unlock()
-	if !strings.Contains(scripts, "/usr/local/bin/cage-microvm-editor restart") {
-		t.Fatal("restart must relaunch the editor", scripts)
-	}
-}
-
-func TestMicroVMEditorMissingImageIsHonest(t *testing.T) {
-	s := testServer(t)
-	f := newFakeMicroVMBrowser(t, s)
-	f.scriptReply = func(script string) (string, error) { return "cage-editor-missing", nil }
-	_, err := s.microVMBrowserAPI(context.Background(), "POST", "/editor", []byte(`{"workspace":"/workspace/project-x"}`))
-	if err == nil || !strings.Contains(err.Error(), "make microvm-image") {
-		t.Fatal("missing editor must explain the rebuild", err)
-	}
-}
-
-// The HTTP entry maps a connected project onto the guest share path the
-// launcher and the PTY agree on; the environment root maps to the home.
-func TestMicroVMEditorWorkspaceMapping(t *testing.T) {
-	s := testServer(t)
-	if got := microVMEditorWorkspace(s, s.environmentDir()); got != "/home/work" {
-		t.Fatal(got)
-	}
-	_, want := microVMProjectPath("/projects/demo")
-	if got := microVMEditorWorkspace(s, "/projects/demo"); got != want {
-		t.Fatal(got, want)
 	}
 }
 

@@ -23,9 +23,9 @@ class ReleaseDownloads(unittest.TestCase):
         self.source.mkdir()
         self.media = self.root / 'media'
         self.media.mkdir()
-        self.state = {'code': '2.1.322', 'desktop': '5.1231.2'}
+        self.state = {'code': '2.1.322'}
         self.digest = hashlib.sha256(b'fixture').hexdigest()
-        for name in ('prepare-macos-cli-kit.sh', 'prepare-macos-media.sh', 'claude-desktop-macos.sh', 'macos-guest-arch.sh'):
+        for name in ('prepare-macos-cli-kit.sh', 'prepare-macos-media.sh', 'macos-guest-arch.sh'):
             text = (SOURCE / name).read_text()
             text = re.sub(r'(?<![\w])[a-f0-9]{64}(?![\w])', self.digest, text)
             (self.source / name).write_text(text)
@@ -46,11 +46,8 @@ if name=='macos-cli-latest': body=state['code'].encode()
 elif name=='macos-cli-manifest.json':
  body=json.dumps({'version':state.get('manifest_version',state['code']),'platforms':{key:{'binary':'claude','checksum':state.get('checksum',hashlib.sha256(code).hexdigest())} for key in ('darwin-arm64','darwin-x64')}}).encode()
 elif name=='macos-cli-claude': body=code
-elif name=='claude-release.json':
- body=json.dumps({'version':state['desktop'],'url':state.get('url','https://downloads.claude.ai/releases/darwin/universal/'+state['desktop']+'/Claude-'+'a'*40+'.dmg')}).encode()
-elif name=='claude.dmg': body=('official desktop '+state['desktop']).encode()
 else: body=b'fixture'
-if name not in ('macos-cli-latest','macos-cli-manifest.json','claude-release.json','claude.dmg','chrome.dmg'):
+if name not in ('macos-cli-latest','macos-cli-manifest.json','chrome.dmg'):
  assert len(a)==7 and hashlib.sha256(body).hexdigest()==a[6]
 else: assert len(a)==5
 Path(target).write_bytes(body)
@@ -62,27 +59,13 @@ codesign() {
     printf '%s\\n' "$*" >> "$FIXTURE_SIGNATURES"
     [[ ${FIXTURE_REJECT_SIGNATURE:-0} != 1 ]]
 }
-hdiutil() {
-    if [[ $1 == attach ]]; then
-        local previous='' argument destination=''
-        for argument in "$@"; do
-            if [[ $previous == -mountpoint ]]; then destination=$argument; fi
-            previous=$argument
-        done
-        cp -R "$FIXTURE_DESKTOP_APP" "$destination/Claude.app"
-    fi
-}
 ''')
         self.env = {**os.environ, 'CAGE_MACOS_GUEST_ARCH': 'arm64', 'BASH_ENV': str(self.environment), 'CAGE_HOST_DOWNLOADER': str(self.helper),
                     'FIXTURE_STATE': str(self.root / 'state.json'), 'FIXTURE_REQUESTS': str(self.root / 'requests.jsonl'),
-                    'FIXTURE_SIGNATURES': str(self.root / 'signatures.log'), 'FIXTURE_DESKTOP_APP': str(self.root / 'signed.app')}
+                    'FIXTURE_SIGNATURES': str(self.root / 'signatures.log')}
 
     def run_media(self, tools=True, reject_signature=False):
         (self.root / 'state.json').write_text(json.dumps(self.state))
-        contents = self.root / 'signed.app/Contents'
-        contents.mkdir(parents=True, exist_ok=True)
-        (contents / 'Info.plist').write_text(json.dumps({'CFBundleIdentifier': 'com.anthropic.claudefordesktop',
-                                                      'CFBundleShortVersionString': self.state['desktop'], 'CFBundleVersion': '1'}))
         return subprocess.run(['bash', str(self.source / 'prepare-macos-media.sh'), str(self.media)],
                               env={**self.env, 'CAGE_REFRESH_TOOLS': '1' if tools else '0',
                                    'FIXTURE_REJECT_SIGNATURE': '1' if reject_signature else '0'},
@@ -96,7 +79,7 @@ hdiutil() {
         self.assert_success(self.run_media())
         requests = [json.loads(line) for line in (self.root / 'requests.jsonl').read_text().splitlines()]
         urls = '\n'.join(row[1] for row in requests)
-        for package in ('macos-amd64.tar.gz', 'darwin-x64.tar.gz', '/darwin-x64/claude',
+        for package in ('darwin-x64.tar.gz', '/darwin-x64/claude',
                         'uv-x86_64-apple-darwin', '20261026-x86_64-apple-darwin',
                         'macOS-x64.tar.gz', 'macOS_amd64.zip'):
             self.assertIn(package, urls)
@@ -130,20 +113,12 @@ hdiutil() {
         self.assertNotEqual(self.run_media().returncode, 0)
         self.assertFalse((self.media / 'cli').exists())
 
-    def test_desktop_verifies_signed_media_and_preserves_it_on_resolution_or_signature_failure(self):
+    def test_first_install_keeps_cli_without_desktop_or_editor_media(self):
         self.assert_success(self.run_media(tools=False))
-        receipt = json.loads((self.media / 'claude-release.json').read_text())
-        original = (self.media / 'claude.dmg').read_bytes()
-        self.assertEqual(receipt['sha256'], hashlib.sha256(original).hexdigest())
-        self.assertEqual(receipt['version'], '5.1231.2')
-        self.state['url'] = 'https://example.invalid/Claude.dmg'
-        self.assertNotEqual(self.run_media(tools=False).returncode, 0)
-        self.assertEqual((self.media / 'claude.dmg').read_bytes(), original)
-        del self.state['url']
-        self.state['desktop'] = '5.1231.3'
-        self.assertNotEqual(self.run_media(tools=False, reject_signature=True).returncode, 0)
-        self.assertEqual((self.media / 'claude.dmg').read_bytes(), original)
-        self.assertEqual(json.loads((self.media / 'claude-release.json').read_text()), receipt)
+        requests = [json.loads(line) for line in (self.root / 'requests.jsonl').read_text().splitlines()]
+        names = {row[3] for row in requests}
+        self.assertTrue({'macos-cli-claude', 'node.tgz', 'chrome.dmg', 'macfuse.dmg'} <= names)
+        self.assertTrue({'claude-release.json', 'claude.dmg', 'editor.tgz'}.isdisjoint(names))
 
 
 if __name__ == '__main__':

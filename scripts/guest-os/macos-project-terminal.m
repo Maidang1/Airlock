@@ -100,14 +100,13 @@ static int relay(int control, int master, int signals) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        BOOL editor = argc == 3 && strcmp(argv[1], "--editor") == 0;
         BOOL claude = argc == 4 && strcmp(argv[1], "--claude") == 0;
         BOOL interactive = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
-        if ((argc != 2 && !editor && !claude) || (!editor && !interactive)) {
+        if ((argc != 2 && !claude) || !interactive) {
             fprintf(stderr, "A project directory and an interactive guest terminal are required.\n");
             return 2;
         }
-        NSString *project = [NSString stringWithUTF8String:argv[editor || claude ? 2 : 1]];
+        NSString *project = [NSString stringWithUTF8String:argv[claude ? 2 : 1]];
         if (!project || !project.isAbsolutePath) return 2;
         NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Cage/project-terminal.sock"];
         struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -126,11 +125,9 @@ int main(int argc, char **argv) {
         signal(SIGPIPE, SIG_IGN);
         int master, slave;
         struct winsize size = {.ws_row = 32, .ws_col = 100};
-        if (interactive && (tcgetattr(STDIN_FILENO, &original) < 0 || ioctl(STDIN_FILENO, TIOCGWINSZ, &size) < 0)) return 1;
-        // The guest browser launches its fixed editor over pipes. Only the
-        // helper's child needs a controlling terminal in that case.
-        if (openpty(&master, &slave, NULL, interactive ? &original : NULL, &size) != 0 || fchmod(slave, 0600) < 0) return 1;
-        NSMutableDictionary *operation = [@{@"action": editor ? @"editor" : claude ? @"claude" : @"terminal", @"path": project} mutableCopy];
+        if (tcgetattr(STDIN_FILENO, &original) < 0 || ioctl(STDIN_FILENO, TIOCGWINSZ, &size) < 0) return 1;
+        if (openpty(&master, &slave, NULL, &original, &size) != 0 || fchmod(slave, 0600) < 0) return 1;
+        NSMutableDictionary *operation = [@{@"action": claude ? @"claude" : @"terminal", @"path": project} mutableCopy];
         if (claude) {
             NSString *launch = [NSString stringWithUTF8String:argv[3]];
             if (!launch || [launch lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 4096) return 2;

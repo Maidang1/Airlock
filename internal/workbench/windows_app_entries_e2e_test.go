@@ -1,17 +1,12 @@
 package workbench
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
 	"net/http"
-	"net/http/cookiejar"
-	"net/http/httptest"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -22,12 +17,10 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
 )
 
 // Use only a new, explicitly designated QA profile. These actions start its
-// actual signed desktop app, create a real browser tab, and open a Claude Code
-// terminal. No personal sign-in or prompt to a model is part of this test.
+// real browser and open a Claude Code terminal. No personal sign-in or prompt to a model is part of this test.
 func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	profile, executable := os.Getenv("CAGE_TEST_WINDOWS_FRESH_PROFILE"), os.Getenv("CAGE_WINDOWS_GUEST_QA_EXECUTABLE")
 	if runtime.GOOS != "windows" || profile == "" || executable == "" {
@@ -151,108 +144,7 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(t, "POST", "/api/projects/open", map[string]any{"workspace": project, "activate": true}, nil)
-	t.Run("ClaudeDesktop", func(t *testing.T) {
-		var d claudeDesktopState
-		call(t, "GET", "/api/claude-desktop", nil, &d)
-		if !d.Installed || !d.NativeUserSession || d.Version == "" {
-			t.Fatal("signed guest desktop app not registered")
-		}
-		if online && d.Running && os.Getenv("CAGE_WINDOWS_FRESH_RELAUNCH_DESKTOP") == "1" {
-			call(t, "POST", "/api/claude-desktop/stop", struct{}{}, nil)
-			waitJob(t)
-			call(t, "GET", "/api/claude-desktop", nil, &d)
-		}
-		if !d.Running {
-			call(t, "POST", "/api/claude-desktop/start", struct{}{}, nil)
-			deadline := time.Now().Add(time.Minute)
-			for time.Now().Before(deadline) {
-				if s.jobs.snapshot().Error != "" {
-					t.Fatal(s.jobs.snapshot().Error)
-				}
-				time.Sleep(700 * time.Millisecond)
-				call(t, "GET", "/api/claude-desktop", nil, &d)
-				if d.Running {
-					break
-				}
-			}
-		}
-		if !d.Running {
-			t.Fatal("official Claude window did not open")
-		}
-		// A newly launched Electron window can be uniformly white during initial
-		// navigation. The guest refuses these frames until it has real content.
-		var f windowsWindowFrame
-		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
-		defer cancel()
-		for {
-			if err := s.windowsDesktopRequest(ctx, "frame", nil, &f); err == nil {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				t.Fatal("official Windows window did not render readable content")
-			case <-time.After(500 * time.Millisecond):
-			}
-		}
-		frame(t, "windows-fresh-claude", f)
-		if script := os.Getenv("CAGE_WINDOWS_QA_UI_SCRIPT"); online && script != "" {
-			// Issue ephemeral authenticated cookies only to our local private smoke
-			// runner over stdin. This exercises the actual renderer and WebSocket.
-			s.token, s.session = randomToken(), randomToken()
-			server := httptest.NewServer(s.handler())
-			defer server.Close()
-			s.origin = strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
-			authCookies := func(target *Server) []*http.Cookie {
-				return []*http.Cookie{
-					{Name: target.cookieName(), Value: target.session, Path: "/", HttpOnly: true},
-					{Name: target.cookieName() + "-desktop", Value: trustedViewProof(target.token), Path: "/", HttpOnly: true},
-				}
-			}
-			jar, _ := cookiejar.New(nil)
-			upstream, _ := url.Parse(s.origin)
-			jar.SetCookies(upstream, authCookies(s))
-			session, e := remotehost.LocalSession(s.lifetimeContext(), s.origin, remotehost.PublicManifest{Platform: "windows", InstanceID: randomToken()}, jar)
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer session.Close()
-			gateway := testServer(t)
-			gateway.token, gateway.session = randomToken(), randomToken()
-			gateway.desktopEntry = true
-			gateway.remote = newDesktopGateway(gateway.profile, &desktopLocal{profile: s.profile})
-			d := gateway.remote.desktop
-			d.active = &desktopTarget{id: d.generation, mode: "local", ctx: s.lifetimeContext(), session: session}
-			gatewayServer := httptest.NewServer(gateway.handler())
-			defer gatewayServer.Close()
-			gateway.origin = gatewayServer.URL
-			payload, _ := json.Marshal(map[string]any{
-				"url": gateway.origin, "evidence": os.Getenv("CAGE_WINDOWS_GUEST_QA_EVIDENCE"),
-				"cookies": []map[string]string{
-					{"name": gateway.cookieName(), "value": gateway.session}, {"name": gateway.cookieName() + "-desktop", "value": trustedViewProof(gateway.token)},
-				},
-			})
-			uiCtx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			cmd := exec.CommandContext(uiCtx, os.Getenv("CAGE_WINDOWS_QA_NODE"), script)
-			cmd.Stdin = bytes.NewReader(payload)
-			if out, e := cmd.CombinedOutput(); e != nil {
-				t.Fatalf("shared workbench click: %v (%.600s)", e, out)
-			}
-			t.Log("tested actual shared React/noVNC window interaction")
-			call(t, "POST", "/api/claude-desktop/resize", map[string]int{"width": 1100, "height": 760}, nil)
-			resizeCtx, release := context.WithTimeout(context.Background(), 12*time.Second)
-			defer release()
-			var resized windowsWindowFrame
-			if e := s.windowsDesktopRequest(resizeCtx, "frame", nil, &resized); e != nil {
-				t.Fatal(e)
-			}
-			frame(t, "windows-fresh-resized-claude", resized)
-			if resized.Width != 1100 || resized.Height != 760 {
-				t.Errorf("Windows returned %dx%d for a 1100x760 panel", resized.Width, resized.Height)
-			}
-		}
-	})
-	t.Run("BrowserAndEditor", func(t *testing.T) {
+	t.Run("Browser", func(t *testing.T) {
 		request := func(action string, payload map[string]any) string {
 			t.Helper()
 			var tab struct {
@@ -288,10 +180,6 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			time.Sleep(3 * time.Second)
 		}
 		read("windows-fresh-browser")
-		editor := request("editor", map[string]any{"workspace": project})
-		defer call(t, "POST", "/api/browser/close", map[string]any{"id": editor}, nil)
-		time.Sleep(3 * time.Second)
-		read("windows-fresh-editor")
 	})
 	t.Run("PowerShell7", func(t *testing.T) {
 		var session struct {

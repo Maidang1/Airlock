@@ -335,7 +335,7 @@ static NSString *mountID(NSString *project) {
         }
         BOOL claude = [action isEqual:@"claude"];
         NSString *launch = req[@"launch"];
-        if (tty < 0 || !([action isEqual:@"terminal"] || [action isEqual:@"editor"] || claude) ||
+        if (tty < 0 || !([action isEqual:@"terminal"] || claude) ||
             (claude && (![launch isKindOfClass:NSString.class] || !launch.length ||
                         [launch lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 4096))) {
             reply(fd, "ERR\n");
@@ -484,8 +484,6 @@ int main(int argc, char **argv) {
             }
             if (!strcmp(argv[3], "terminal"))
                 execl("/bin/zsh", "-zsh", (char *)NULL);
-            if (!strcmp(argv[3], "editor"))
-                execl("/usr/local/libexec/cage-macos-editor", "cage-macos-editor", (char *)NULL);
             return 1;
         }
         if (argc != 1)

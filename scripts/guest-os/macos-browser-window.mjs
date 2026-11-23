@@ -137,10 +137,10 @@ export async function browserSettingsInputs(info, profile) {
     prefs.intl ?? null, local.intl ?? null]);
 }
 
-export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs, profile }) {
+export function nativeBrowserDispatch({ window, tailnet, settingsInputs, profile }) {
   let homepage, observed, focusSequence = 0, sequence = 1;
   let lastEventStatus, sampledAt = 0;
-  const capabilities = { nativeWindow: true, login: true, editor: true };
+  const capabilities = { nativeWindow: true, login: true };
   async function status(signal) {
     const info = await window("status", {}, signal);
     if (info.surface !== "browser" || !info.installed) throw failure("browser_unavailable", "请安装客机 Chrome 并更新窗口组件");
@@ -212,10 +212,6 @@ export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs,
       if (!observed || observed.zone !== input.timezone || observed.language.toLowerCase() !== String(input.language).toLowerCase() ||
           await settingsInputs(info) !== observed.key) throw failure("browser_recheck_needed", "Chrome 进程或浏览器设置发生变化，请重新检测");
       return { unchanged: true };
-    }
-    if (path === "/editor" || path === "/editor-restart") {
-      await editor(input.workspace, path === "/editor-restart", launch);
-      return { id: tabID };
     }
     if (path === "/login-open" || path === "/login-finish") {
       if (!/^[a-f0-9-]{16,64}$/.test(input.login || "")) throw failure("invalid_input", "登录任务无效");

@@ -28,7 +28,7 @@ func (s *Server) nativeBrowserClient() *windowsBrowserClient {
 				const base = guestos.MacOSBrowserTools + "/"
 				// Older guests launch their headless browser even on a tabs/health poll.
 				const command = "test -f " + base + "controller/macos-browser-window.mjs || exit 78; exec " +
-					base + "editor/lib/node " + base + "controller/macos-native-browser.mjs"
+					guestos.MacOSNode + " " + base + "controller/macos-native-browser.mjs"
 				return s.macOSSSHCommand(ctx, "-T", s.sshTarget(), "--", command), nil
 			}}
 		} else {

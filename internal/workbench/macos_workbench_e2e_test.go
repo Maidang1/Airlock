@@ -5,15 +5,12 @@ package workbench
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,9 +20,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 )
-
-//go:embed testdata/macos_editor_file.swift
-var macOSEditorFileLocator []byte
 
 // Exercises the same local-view HTTP admission, SSH PTY and WebSocket stream
 // as the installed Mac workbench. Requires an already started, bound guest.
@@ -203,123 +197,6 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 			}
 		}
 
-		if os.Getenv("CAGE_TEST_MACOS_WORKBENCH_EDITOR") == "1" {
-			defer s.closeWindowsBrowser()
-			doc, err := os.CreateTemp(project, "qa-*.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc.Close()
-			defer os.Remove(doc.Name())
-			base := filepath.Base(doc.Name())
-			code, raw := post("macos-browser/action", map[string]any{"action": "editor", "workspace": project})
-			var opened struct {
-				OK    bool
-				Error string
-			}
-			if code != 200 || json.Unmarshal([]byte(raw), &opened) != nil || !opened.OK {
-				t.Fatalf("guest editor could not open the authorized folder: status=%d error=%q", code, opened.Error)
-			}
-			// Current Cage displays the ordinary Chrome window through the same
-			// persistent native input/capture connection used by the workbench.
-			native, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/api/macos-browser/connection", h)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer native.Close()
-			var sequence uint64
-			action := func(body map[string]any) map[string]any {
-				t.Helper()
-				sequence++
-				_ = native.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err := native.WriteJSON(map[string]any{"id": sequence, "request": body}); err != nil {
-					t.Fatal(err)
-				}
-				_ = native.SetReadDeadline(time.Now().Add(20 * time.Second))
-				var reply struct {
-					ID     uint64
-					Result map[string]any
-				}
-				if err := native.ReadJSON(&reply); err != nil {
-					t.Fatal(err)
-				}
-				if reply.ID != sequence || reply.Result["error"] != nil {
-					t.Fatalf("native browser %s: %v", body["action"], reply.Result["error"])
-				}
-				return reply.Result
-			}
-			var frame map[string]any
-			snapshot := func(name string) map[string]any {
-				t.Helper()
-				frame = action(map[string]any{"action": "frame", "width": 1100, "height": 700, "scale": 1})
-				image, _ := frame["image"].(string)
-				data, err := base64.StdEncoding.DecodeString(image)
-				if err != nil || len(data) < 1024 {
-					t.Fatal("native Chrome did not return a complete image")
-				}
-				if dir := os.Getenv("CAGE_TEST_MACOS_EDITOR_FRAMES"); dir != "" {
-					if err := os.WriteFile(filepath.Join(dir, name+".png"), data, 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				return frame
-			}
-			scratch := t.TempDir()
-			source, finder := filepath.Join(scratch, "find.swift"), filepath.Join(scratch, "find")
-			if err := os.WriteFile(source, macOSEditorFileLocator, 0600); err != nil {
-				t.Fatal(err)
-			}
-			if out, err := exec.Command("/usr/bin/xcrun", "swiftc", source, "-o", finder).CombinedOutput(); err != nil {
-				t.Fatalf("Vision file locator: %v %s", err, out)
-			}
-			imageFile := filepath.Join(scratch, "editor.png")
-			deadline := time.Now().Add(35 * time.Second)
-			for {
-				state := snapshot("explorer")
-				data, _ := base64.StdEncoding.DecodeString(state["image"].(string))
-				if err := os.WriteFile(imageFile, data, 0600); err != nil {
-					t.Fatal(err)
-				}
-				result, err := exec.Command(finder, imageFile, base).Output()
-				var x, y int
-				if _, scan := fmt.Sscanf(string(result), "%d %d", &x, &y); err == nil && scan == nil {
-					for click := 1; click <= 2; click++ {
-						for _, phase := range []string{"down", "up"} {
-							action(map[string]any{"action": "pointer", "pid": frame["pid"], "window": frame["window"], "geometry": frame["geometry"], "x": float64(x) / frame["pixelWidth"].(float64), "y": float64(y) / frame["pixelHeight"].(float64), "phase": phase, "button": 0, "buttons": map[string]int{"down": 1, "up": 0}[phase], "clicks": click})
-						}
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("temporary file not visible in the actual Chrome editor Explorer")
-				}
-				time.Sleep(400 * time.Millisecond)
-			}
-			snapshot("file-editor")
-			marker := "guest-editor-write-" + randomToken()[:12]
-			fields := func(body map[string]any) map[string]any {
-				for _, key := range []string{"pid", "window", "geometry"} {
-					body[key] = frame[key]
-				}
-				return body
-			}
-			action(fields(map[string]any{"action": "text", "text": marker}))
-			for _, down := range []bool{true, false} {
-				action(fields(map[string]any{"action": "key", "code": "KeyS", "key": "s", "down": down, "command": true}))
-			}
-			deadline = time.Now().Add(10 * time.Second)
-			for {
-				content, err := os.ReadFile(doc.Name())
-				if err == nil && strings.TrimSpace(string(content)) == marker {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("native Chrome editor save was not observed on host")
-				}
-				time.Sleep(150 * time.Millisecond)
-			}
-			t.Log("Opened the unique project file in ordinary Chrome, saved through the production persistent input channel, and read its contents back on the host")
-		}
 		t.Log(expected)
 		return
 	}

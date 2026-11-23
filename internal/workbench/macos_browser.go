@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"time"
 )
 
@@ -53,13 +52,6 @@ func (s *Server) macBrowserExchange(ctx context.Context, request macBrowserReque
 	if action == "text" {
 		action = "insert-text"
 	}
-	if action == "editor" {
-		_, err := client.request(ctx, "POST", "/editor", map[string]string{"workspace": filepath.Base(request.Folder)})
-		if err != nil {
-			return nil, err
-		}
-		return []byte(`{"ok":true}`), nil
-	}
 	return client.request(ctx, "POST", "/"+action, request)
 }
 
@@ -83,22 +75,6 @@ func (s *Server) registerMacOSBrowserRoutes(mux routeRegistrar) {
 		// A guest filesystem path is derived only from an already granted host project.
 		request.Folder = ""
 		switch request.Action {
-		case "editor":
-			if request.Workspace == "" {
-				http.Error(w, "请先打开项目", 400)
-				return
-			}
-			if !s.op.TryLock() {
-				http.Error(w, "正在处理其他项目操作", 409)
-				return
-			}
-			project, err := s.connectProject(request.Workspace, false)
-			s.op.Unlock()
-			if err != nil || isClientMountPath(project) {
-				http.Error(w, "请先打开并授权本机项目", 409)
-				return
-			}
-			request.Folder = macOSProjectPath(s.macosGuest.User, project)
 		case "navigate":
 			u, err := url.Parse(request.URL)
 			if err != nil || u == nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || len(request.URL) > 4096 {

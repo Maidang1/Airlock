@@ -70,7 +70,7 @@ var windowsBrowserRoutes = map[string]bool{
 	"tailnet": true, "health": true, "tabs": true, "events": true, "frame": true, "new": true, "activate": true, "close": true,
 	"navigate": true, "back": true, "forward": true, "reload": true, "homepage": true, "resize": true,
 	"insert-text": true, "copy-context": true, "ime": true, "copy": true, "cut": true, "paste": true, "select-all": true,
-	"key": true, "pointer": true, "click": true, "wheel": true, "input": true, "editor": true, "editor-restart": true,
+	"key": true, "pointer": true, "click": true, "wheel": true, "input": true,
 	"upload-start": true, "upload-finish": true, "upload-cancel": true, "download-retry": true, "info": true, "cookies": true,
 	"settings": true, "profile": true, "internal-page": true, "extensions": true, "split": true, "audit": true, "audit-recheck": true, "vault": true, "login-open": true, "login-finish": true,
 	"file-open": true, "file-chunk": true, "file-finish": true, "file-read": true, "file-close": true,

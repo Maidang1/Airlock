@@ -66,10 +66,12 @@ func TestWindowsStatusRefreshUsesFixedPairedStatusTransport(t *testing.T) {
 	}
 	wait()
 	s.mu.Lock()
-	available := s.windowsCapabilitiesLocked()["available"].(map[string]bool)
+	capabilities := s.windowsCapabilitiesLocked()
+	available := capabilities["available"].(map[string]bool)
+	installed := capabilities["installed"].(map[string]bool)
 	session := s.windowsState.Session
 	s.mu.Unlock()
-	if !available["claude-desktop"] || available["claude-cli"] || available["audio"] || session != "component-fixture" {
+	if !installed["claude-desktop"] || available["claude-desktop"] || available["claude-cli"] || available["audio"] || session != "component-fixture" {
 		t.Fatal("actual fixed status transport did not replace pending component data")
 	}
 	t.Setenv("CAGE_TEST_WINDOWS_COMPONENT_BAD_IDENTITY", "1")
@@ -142,8 +144,8 @@ func TestWindowsStatusSeparatesRegisteredFromReadyComponents(t *testing.T) {
 	s.windowsState.Components["desktop"] = windowsComponentState{Installed: true, Ready: true}
 	s.windowsState.Components["cli"] = windowsComponentState{Installed: true, Ready: true}
 	available := s.windowsCapabilitiesLocked()["available"].(map[string]bool)
-	if !available["claude-desktop"] || !available["claude-cli"] {
-		t.Fatal("verified installed components must remain usable before on-demand app start")
+	if available["claude-desktop"] || !available["claude-cli"] {
+		t.Fatal("verified CLI must be usable without advertising the retired Desktop")
 	}
 	s.windowsState.Available = false
 	available = s.windowsCapabilitiesLocked()["available"].(map[string]bool)

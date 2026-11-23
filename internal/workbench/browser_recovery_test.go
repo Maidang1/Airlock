@@ -24,7 +24,7 @@ func TestDownloadRetryUsesAuthenticatedFixedGuestAction(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	}))
-	for _, action := range []string{"download-retry", "editor-restart"} {
+	for _, action := range []string{"download-retry"} {
 		if w := request(s, "POST", "/api/browser/"+action, s.origin, `{}`, false); w.Code != 401 {
 			t.Fatal("recovery accepted without session", action, w.Code)
 		}

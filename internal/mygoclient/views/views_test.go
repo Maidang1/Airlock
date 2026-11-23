@@ -451,11 +451,10 @@ func newMockWorkbench(t *testing.T, initial *mockWorkbenchState) (*httptest.Serv
 
 	termMgr := surfaces.NewTerminalManager(client, func(string) {}, func() {})
 	macB := surfaces.NewMacOSWindowSurface(client, true, func() {})
-	macC := surfaces.NewMacOSWindowSurface(client, false, func() {})
 	vncBridge := surfaces.NewVNCBridge(client, clip, func() {})
 	vncMgr := surfaces.NewVNCSurfaceManager(client, func() {})
 
-	rv := NewRootView(store, testHostBridge{}, audio, clip, termMgr, macB, macC, vncMgr, vncBridge, func() {})
+	rv := NewRootView(store, testHostBridge{}, audio, clip, termMgr, macB, vncMgr, vncBridge, func() {})
 	if err := store.BootstrapAndRefresh(context.Background()); err != nil {
 		t.Fatalf("BootstrapAndRefresh: %v", err)
 	}
@@ -950,7 +949,9 @@ func TestCreateAndCloseTerminalFlowUI(t *testing.T) {
 	if err := tester.Click("demo"); err != nil {
 		t.Fatalf("click project home: %v", err)
 	}
-	waitTester(t, tester, func() bool { return tester.HasText("欢迎回来，当前工作区 demo") && tester.HasText("终端 0（已结束）") }, "project home and sidebar show ended terminal")
+	waitTester(t, tester, func() bool {
+		return tester.HasText("欢迎回来，当前工作区 demo") && tester.HasText("终端 0（已结束）")
+	}, "project home and sidebar show ended terminal")
 	if err := tester.Click("关闭终端"); err != nil {
 		t.Fatalf("click 关闭终端 on ended terminal: %v", err)
 	}

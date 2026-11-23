@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -41,11 +40,8 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 	const blockedHome = "http://127.0.0.1/private"
 	openedURLs := make(chan string, 6)
 	const frameTag = "b542cd94286a2489bc2df1241b043c76"
-	var opens, desktopFrames atomic.Int32
-	var desktopVisible atomic.Bool
-	s.desktopDisplayUpdate = func(show bool) error { desktopVisible.Store(show); return nil }
-	var slowFrame, desktopDensity atomic.Bool
-	var desktopOpenStatus, desktopFrameStatus atomic.Int32
+	var opens atomic.Int32
+	var slowFrame atomic.Bool
 	receiving := make(chan struct{})
 	id := uuid.NewString()
 	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
@@ -86,43 +82,14 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 				t.Error("tap not bound to frame or zero coordinate discarded")
 			}
 		case "/phone-browser/close":
-		case "/phone-desktop/open":
-			if !desktopVisible.Load() {
-				t.Error("phone opened before its display lease restored the window")
-			}
-			if status := desktopOpenStatus.Load(); status != 0 {
-				return &http.Response{StatusCode: int(status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
-			}
-			if input.Profile != "" || input.Width != 390 || input.URL != "" {
-				t.Error("desktop launch scope or geometry lost")
-			}
-		case "/phone-desktop/frame":
-			if status := desktopFrameStatus.Load(); status != 0 {
-				return &http.Response{StatusCode: int(status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
-			}
-			if desktopFrames.Add(1) == 1 {
-				return &http.Response{StatusCode: 409, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
-			}
-			body = fmt.Sprintf(`{"id":%q,"document":"test","window":"desktop","image":"ZGVza3RvcA==","width":390,"height":640}`, id)
-			if desktopDensity.Load() {
-				body = strings.TrimSuffix(body, "}") + `,"pixel_ratio_control":true,"pixel_ratio":3.5,"requested_pixel_ratio":3.5}`
-			}
-		case "/phone-desktop/action":
-			if input.Type == "resize" && input.PixelRatio == 3.5 && input.Width == 390 && input.Height == 640 {
-				break
-			}
-			if input.Type != "login" || input.Document != "test" {
-				t.Error("wrong desktop window selection")
-			}
-		case "/phone-desktop/close":
 		default:
 			t.Errorf("unexpected guest route %s", r.URL.Path)
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
-	operation := func(surface, method, path, body string, want int) string {
+	do := func(method, path, body string, want int) string {
 		t.Helper()
-		reply, err := phone.Do(ctx, method, "/api/mobile/"+surface+"/"+path, []byte(body))
+		reply, err := phone.Do(ctx, method, "/api/mobile/browser/"+path, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,57 +98,11 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 		}
 		return string(reply.Body)
 	}
-	do := func(method, path, body string, want int) string {
-		t.Helper()
-		return operation("browser", method, path, body, want)
-	}
-	screen := func(method, path, body string, want int) string {
-		t.Helper()
-		return operation("desktop", method, path, body, want)
-	}
 	open := fmt.Sprintf(`{"id":%q,"width":390,"height":640}`, id)
-	if pairedHostRequest(s, "POST", "/api/mobile/desktop/open", open).Code != 403 {
-		t.Fatal("unscoped transport could access desktop")
+	reply, err := phone.Do(ctx, "POST", "/api/mobile/desktop/open", []byte(open))
+	if err != nil || (reply.Status != http.StatusNotFound && reply.Status != http.StatusMethodNotAllowed) {
+		t.Fatalf("paired device can still reach the retired Desktop route: %+v %v", reply, err)
 	}
-	screen("POST", "open", strings.Replace(open, `"width"`, `"url":"https://example.test","width"`, 1), 400)
-	screen("POST", "open", open, 200)
-	screen("GET", id+"/frame", "", 425)
-	if !strings.Contains(screen("GET", id+"/frame", "", 200), "ZGVza3RvcA==") {
-		t.Fatal("wrong guest display")
-	}
-	// A phone waits for the normal desktop startup job, then attaches with
-	// its original viewport and no separate account profile.
-	s.phones.desktop.op.Lock()
-	s.phones.desktop.session.startJob = "shared-desktop-start"
-	s.phones.desktop.session.openInput = phoneSurfaceInput{ID: id, Width: 390, Height: 640}
-	s.phones.desktop.session.readyUntil = time.Now().Add(time.Minute)
-	s.phones.desktop.op.Unlock()
-	s.setJobForTest(Job{ID: "shared-desktop-start", Running: true})
-	screen("GET", id+"/frame", "", 425)
-	s.setJobForTest(Job{ID: "shared-desktop-start"})
-	// The service job can finish before its phone socket accepts connections.
-	desktopOpenStatus.Store(412)
-	screen("GET", id+"/frame", "", 425)
-	desktopOpenStatus.Store(503)
-	screen("GET", id+"/frame", "", 425)
-	desktopOpenStatus.Store(0)
-	desktopFrameStatus.Store(503)
-	screen("GET", id+"/frame", "", 425)
-	desktopFrameStatus.Store(0)
-	screen("GET", id+"/frame", "", 200)
-	// Once a frame is delivered, genuine service failures remain visible.
-	desktopFrameStatus.Store(503)
-	screen("GET", id+"/frame", "", 502)
-	desktopFrameStatus.Store(0)
-	screen("POST", id+"/action", `{"type":"navigate","url":"https://example.test"}`, 400)
-	screen("POST", id+"/action", `{"type":"login","document":"test"}`, 200)
-	desktopDensity.Store(true)
-	if !strings.Contains(screen("GET", id+"/frame", "", 200), `"pixel_ratio_supported":true`) {
-		t.Fatal("host did not negotiate pixel density with a capable guest")
-	}
-	screen("POST", id+"/action", `{"type":"resize","width":390,"height":640,"pixel_ratio":3.5}`, 200)
-	screen("POST", id+"/action", `{"type":"resize","width":390,"height":640,"pixel_ratio":-1}`, 400)
-	screen("POST", id+"/action", `{"type":"resize","width":390,"height":640,"pixel_ratio":9}`, 400)
 	if pairedHostRequest(s, "POST", "/api/mobile/browser/open", open).Code != 403 {
 		t.Fatal("CLI-only/unscoped transport used paired device permission")
 	}
@@ -226,19 +147,6 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 	if first, next := <-openedURLs, <-openedURLs; first != blockedHome || next != "" {
 		t.Fatal("unavailable homepage must leave a usable browser")
 	}
-	// Both surfaces can use the same UUID. Closing one must leave the other usable.
-	screen("POST", id+"/close", "{}", 200)
-	do("GET", id+"/frame", "", 200)
-	desktopOpenStatus.Store(503)
-	screen("POST", "open", open, 200)
-	screen("GET", id+"/frame", "", 425)
-	s.phones.desktop.op.Lock()
-	s.phones.desktop.session.readyUntil = time.Now().Add(-time.Second)
-	s.phones.desktop.op.Unlock()
-	// Startup failures stop waiting after a bounded interval.
-	screen("GET", id+"/frame", "", 502)
-	desktopOpenStatus.Store(0)
-	screen("POST", "open", open, 200)
 	// Closing the network gate blocks the next request. Locking the account
 	// must also cancel a capture already waiting on the guest.
 	slowFrame.Store(true)
@@ -257,7 +165,6 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 		t.Fatal("guest never received frame request")
 	}
 	gate.Close("network revoked")
-	screen("GET", id+"/frame", "", 409)
 	s.account.lock()
 	select {
 	case code := <-pending:

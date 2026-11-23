@@ -744,10 +744,6 @@ func (r *RootView) sidebarGroupLabel(c *ui.Context, pal Palette, title string) {
 	})
 }
 
-func (r *RootView) sidebarCountPill(c *ui.Context, pal Palette, text string) {
-	ui.Text(c, text).FontSize(11.5).TextColor(pal.SubtleText).SingleLine()
-}
-
 func (r *RootView) sidebarNavItem(c *ui.Context, pal Palette, selectedNav, id string, icon *ui.SVG, label string, trailing func()) {
 	selected := selectedNav == id
 	btn := ui.ButtonBase(c.Key("nav_" + id)).

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/containerenv"
@@ -15,7 +14,6 @@ import (
 
 var (
 	errBrowserNotReady = errors.New("环境尚未就绪")
-	errBrowserBusy     = errors.New("环境正在执行其他操作")
 )
 
 type browserInputError struct{ error }
@@ -157,41 +155,6 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 			s.mu.Lock()
 			input.URL = browserHomeURL(s.preferences)
 			s.mu.Unlock()
-		}
-		if action == "editor" || action == "editor-restart" {
-			if !s.op.TryLock() {
-				return nil, errBrowserBusy
-			}
-			defer s.op.Unlock()
-			s.mu.Lock()
-			closing := s.closing
-			s.mu.Unlock()
-			if closing {
-				return nil, errJobsClosed
-			}
-			workspace, err := s.connectProject(input.Workspace, false)
-			if err != nil {
-				return nil, browserInputError{err}
-			}
-			input.Workspace = guestPath(workspace)
-			if s.macosGuest != nil {
-				if isClientMountPath(workspace) {
-					return nil, browserInputError{errors.New("请先打开并授权本机项目")}
-				}
-				input.Workspace = filepath.Base(macOSProjectPath(s.macosGuest.User, workspace))
-			} else if s.windowsGuest != nil {
-				project, err := s.windowsProjectForHost(workspace)
-				if err != nil {
-					return nil, browserInputError{err}
-				}
-				input.Workspace = project.Path
-				input.ProjectID = project.ID
-				input.ProjectGrant = project.Grant
-			} else if s.microGuest != nil {
-				// MicroVM shares projects under /workspace/<project-id>;
-				// the editor launcher and the PTY agree on that path.
-				input.Workspace = microVMEditorWorkspace(s, workspace)
-			}
 		}
 		body, _ = json.Marshal(input)
 	}

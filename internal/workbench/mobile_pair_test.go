@@ -213,11 +213,9 @@ func TestDesktopPhonePairingLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 	}))
-	for _, surface := range []string{"browser", "desktop"} {
-		reply, err := client.Do(ctx, "POST", "/api/mobile/"+surface+"/open", []byte(`{"id":"d872e7ef-e0ef-44b7-a256-38395cc6ee16","width":390,"height":640}`))
-		if err != nil || reply.Status != 200 {
-			t.Fatalf("restored %s session: %+v, %v", surface, reply, err)
-		}
+	reply, err = client.Do(ctx, "POST", "/api/mobile/browser/open", []byte(`{"id":"d872e7ef-e0ef-44b7-a256-38395cc6ee16","width":390,"height":640}`))
+	if err != nil || reply.Status != http.StatusOK {
+		t.Fatalf("restored browser session: %+v, %v", reply, err)
 	}
 	reply, err = client.Do(ctx, "POST", "/api/mobile/browser/d872e7ef-e0ef-44b7-a256-38395cc6ee16/action",
 		[]byte(`{"type":"scroll","document":"test","x":0,"y":0,"dx":0,"dy":20,"return_frame":true}`))

@@ -82,7 +82,7 @@ def main():
         temp_login = Path(home) / "Library/Application Support/Cage/Login"
         temp_login.parent.mkdir(parents=True, mode=0o700)
         temp_login.symlink_to(Path.home() / "Library/Application Support/Cage/Login", target_is_directory=True)
-        with subprocess.Popen([base / "editor/lib/node", base / "controller/macos-native-browser.mjs"],
+        with subprocess.Popen([Path("/usr/local/libexec/cage-node-v24.22.2/bin/node"), base / "controller/macos-native-browser.mjs"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as browser:
             try:

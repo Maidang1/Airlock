@@ -156,7 +156,6 @@ func main() {
 		store.TriggerRefresh()
 	}, invalidate)
 	macBrowser := surfaces.NewMacOSWindowSurface(client, true, invalidate)
-	macClaude := surfaces.NewMacOSWindowSurface(client, false, invalidate)
 	vncBridge := surfaces.NewVNCBridge(client, clipSync, invalidate)
 	vncMgr := surfaces.NewVNCSurfaceManager(client, invalidate)
 
@@ -197,7 +196,6 @@ func main() {
 		clipSync,
 		termMgr,
 		macBrowser,
-		macClaude,
 		vncMgr,
 		vncBridge,
 		invalidate,
@@ -282,7 +280,6 @@ func main() {
 		appCancel()
 		agentLoop.Stop()
 		macBrowser.Stop()
-		macClaude.Stop()
 		audioStream.Stop()
 		clipSync.Stop()
 		termMgr.CloseAll()

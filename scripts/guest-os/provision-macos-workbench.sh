@@ -58,8 +58,6 @@ cd "$kit"
 bash install-macos-node.sh "$kit/node.tgz"
 bash install-macos-browser.sh "$kit"
 bash cli/install-macos-cli.sh "$kit/cli"
-bash claude-desktop-macos.sh install "$kit/claude.dmg"
-bash claude-desktop-macos.sh migrate "$ordinary"
 install -m 755 cage-macos-ipv6-check /usr/local/libexec/cage-macos-ipv6-check
 # Move a verified staged bundle into place. The installed copy is moved aside
 # first and rolls back if the new bundle cannot land, so a failed replacement

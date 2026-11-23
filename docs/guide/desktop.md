@@ -5,6 +5,8 @@ group: 日常工作
 order: 6
 keywords: Desktop Chat Code Cowork 画质 缩放 安装 显示大小 上传
 ---
+本文适用于提供 Claude Desktop 集成的旧版本。当前开发版工作台使用 [Claude Code 终端](workbench.md)。
+
 ## 安装与登录
 
 Claude Desktop 运行在所选客机中，使用对应系统的官方应用：macOS 客机使用 Mac 版，Windows 客机使用 Windows 版，Debian 环境使用 Linux 版。工作台统一提供安装、打开、显示和关闭入口，应用数据留在客机里。系统与主机的对应关系见[选择客机系统](guest-systems.md)。

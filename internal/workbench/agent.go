@@ -86,7 +86,7 @@ func AgentOperations() []AgentOperation {
 	post("network.pause", "Close external networking and persist pause intent", "/api/safety/close", object(nil))
 	post("project.open", "Grant access only to a user-authorized directory; add=true remembers the grant", "/api/projects/open", object(map[string]string{"workspace": "string", "add": "boolean", "activate": "boolean"}))
 	post("project.save", "Save a named project with user-authorized folders. For a new project, omit workspace; the first folder becomes its stable default directory. To edit, provide its existing workspace and keep that folder. Returns approval if macOS authorization is needed; retry the same request after approval", "/api/projects/save", from(projectGroup{}))
-	post("project.remove", "Remove a project and revoke every bound folder share. Close its terminals, running sessions and editors first. Preserve files and history", "/api/projects/remove", object(map[string]string{"workspace": "string"}))
+	post("project.remove", "Remove a project and revoke every bound folder share. Close its terminals and running sessions first. Preserve files and history", "/api/projects/remove", object(map[string]string{"workspace": "string"}))
 	post("project.refresh", "Drop the Linux VM's project cache. MicroVM, macOS and Windows always read project files directly and refuse (409); nothing is lost", "/api/projects/refresh", object(nil))
 
 	for _, action := range []string{"profile", "password", "lock", "logout", "suspend"} {
@@ -127,7 +127,7 @@ func AgentOperations() []AgentOperation {
 	get("browser.preferences.get", "Read the browser homepage", "/api/browser/preferences")
 	post("browser.preferences.set", "Apply and persist the browser homepage with the same rollback as the UI", "/api/browser/preferences", object(map[string]string{"browser_home_url": "string"}))
 	get("browser.tabs", "Read browser tabs and state", "/api/browser/tabs")
-	for _, action := range []string{"settings", "cookies", "extensions", "internal-page", "info", "new", "activate", "close", "navigate", "back", "forward", "reload", "editor", "editor-restart", "split"} {
+	for _, action := range []string{"settings", "cookies", "extensions", "internal-page", "info", "new", "activate", "close", "navigate", "back", "forward", "reload", "split"} {
 		post("browser."+action, "Use the browser's existing workbench action", "/api/browser/"+action, from(browserInput{}))
 	}
 	get("favorites.get", "Read bookmarks and folders", "/api/favorites")

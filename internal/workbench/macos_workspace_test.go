@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -413,20 +412,6 @@ func TestMacOSDefaultWorkspaceUsesApprovedSharedProject(t *testing.T) {
 	}
 	if got := s.cliWorkspace(guest.hostPath); got != guest.guestPath {
 		t.Fatalf("Claude cwd=%q", got)
-	}
-	for _, route := range []string{"/api/browser/editor", "/api/macos-browser/action"} {
-		fields := map[string]string{"workspace": guest.hostPath}
-		if route == "/api/macos-browser/action" {
-			fields["action"] = "editor"
-		}
-		input, _ := json.Marshal(fields)
-		response = windowsBrowserRequestForTest(s, http.MethodPost, route, input)
-		if response.Code != 200 {
-			t.Fatalf("default editor %s: %d %s", route, response.Code, response.Body.String())
-		}
-		if route == "/api/browser/editor" && !strings.Contains(response.Body.String(), path.Base(guest.guestPath)) {
-			t.Fatal("editor lost shared project identity")
-		}
 	}
 	terminal, err := s.createTerminal(terminalRequest{Workspace: guest.hostPath, Kind: "shell"})
 	if err != nil {

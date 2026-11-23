@@ -161,17 +161,16 @@ type navEntry struct {
 
 // RootView owns client-wide UI state across frames and delegates rendering to specialized panels.
 type RootView struct {
-	Store       *core.Store
-	Client      *core.ControllerClient
-	Bridge      core.HostBridge
-	Audio       *core.AudioStream
-	Clipboard   *core.ClipboardSync
-	Devices     *core.AccountDeviceService
-	Terminals   *surfaces.TerminalManager
-	MacBrowser  *surfaces.MacOSWindowSurface
-	MacClaude   *surfaces.MacOSWindowSurface
-	VNC         *surfaces.VNCSurfaceManager
-	VNCBridge   *surfaces.VNCBridge
+	Store      *core.Store
+	Client     *core.ControllerClient
+	Bridge     core.HostBridge
+	Audio      *core.AudioStream
+	Clipboard  *core.ClipboardSync
+	Devices    *core.AccountDeviceService
+	Terminals  *surfaces.TerminalManager
+	MacBrowser *surfaces.MacOSWindowSurface
+	VNC        *surfaces.VNCSurfaceManager
+	VNCBridge  *surfaces.VNCBridge
 
 	Invalidate func()
 
@@ -190,17 +189,17 @@ type RootView struct {
 	projectApproval  *macOSProjectApprovalModal
 	projectOpenMu    sync.Mutex
 
-	account      accountState
-	onboarding   onboardingState
-	workbench    workbenchState
-	browser      browserViewState
-	proxy        proxyState
-	safety       safetyViewState
-	claudeAcct   claudeAccountsState
-	tailscale    tailscaleState
-	remoteHosts  remoteHostsState
-	browserMgmt  browserMgmtState
-	settings     settingsViewState
+	account     accountState
+	onboarding  onboardingState
+	workbench   workbenchState
+	browser     browserViewState
+	proxy       proxyState
+	safety      safetyViewState
+	claudeAcct  claudeAccountsState
+	tailscale   tailscaleState
+	remoteHosts remoteHostsState
+	browserMgmt browserMgmtState
+	settings    settingsViewState
 
 	pendingToastMu sync.Mutex
 	pendingToasts  []string
@@ -218,7 +217,6 @@ func NewRootView(
 	clip *core.ClipboardSync,
 	termMgr *surfaces.TerminalManager,
 	macBrowser *surfaces.MacOSWindowSurface,
-	macClaude *surfaces.MacOSWindowSurface,
 	vncMgr *surfaces.VNCSurfaceManager,
 	vncBridge *surfaces.VNCBridge,
 	invalidate func(),
@@ -238,7 +236,6 @@ func NewRootView(
 		Devices:          core.NewAccountDeviceService(client),
 		Terminals:        termMgr,
 		MacBrowser:       macBrowser,
-		MacClaude:        macClaude,
 		VNC:              vncMgr,
 		VNCBridge:        vncBridge,
 		Invalidate:       invalidate,

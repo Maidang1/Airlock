@@ -7,7 +7,8 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 uid=$(id -u)
 [[ $uid -ge 500 ]] || exit 2
 base=/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0
-[[ -x $base/editor/lib/node && -f $base/controller/macos-native-browser.mjs && -f $base/controller/macos-browser-service.mjs ]] || exit 1
+node=/usr/local/libexec/cage-node-v24.22.2/bin/node
+[[ -x $node && -f $base/controller/macos-native-browser.mjs && -f $base/controller/macos-browser-service.mjs ]] || exit 1
 label=dev.cage.GuestBrowser
 cache="$HOME/Library/Caches/$label"
 agents="$HOME/Library/LaunchAgents"
@@ -21,7 +22,7 @@ trap 'rm -f "$temp"' EXIT
 plutil -create xml1 "$temp"
 plutil -insert Label -string "$label" "$temp"
 plutil -insert ProgramArguments -xml '<array/>' "$temp"
-plutil -insert ProgramArguments.0 -string "$base/editor/lib/node" "$temp"
+plutil -insert ProgramArguments.0 -string "$node" "$temp"
 plutil -insert ProgramArguments.1 -string "$base/controller/macos-native-browser.mjs" "$temp"
 plutil -insert ProgramArguments.2 -string '--service' "$temp"
 plutil -insert LimitLoadToSessionType -string Aqua "$temp"

@@ -395,7 +395,6 @@ func (s *Server) windowsCapabilitiesLocked() map[string]any {
 	}
 	available["browser"] = available["browser"] && s.windowsState.Browser.Installed && s.windowsState.Browser.NetworkConfigured
 	installed["editor"] = s.windowsState.Components["editor"].Installed
-	available["editor"] = available["browser"] && installed["editor"] && s.windowsState.Components["editor"].Ready && available["projects"]
 	for name, operation := range map[string]string{"desktop-file-chooser": "desktop", "desktop-downloads": "desktop", "phone-browser": "browser", "phone-desktop": "desktop", "legacy-mobile-migration": "cli"} {
 		component := s.windowsState.Components[name]
 		installed[name], available[name] = component.Installed, registered[operation] && s.ready && s.windowsState.Available && fresh && component.Registered && component.Installed && component.Ready
@@ -406,20 +405,21 @@ func (s *Server) windowsCapabilitiesLocked() map[string]any {
 	available["phone-browser"] = available["phone-browser"] && registered["phone-browser"] && installed["phone-browser"] && s.windowsState.Browser.PhoneNetworkConfigured && !s.closing && !s.networkPaused && !s.proxyNetworkLost
 	desktop := s.windowsState.Components["phone-desktop"]
 	registered["phone-desktop"] = registered["desktop"] && desktop.Supported && desktop.Registered
-	available["phone-desktop"] = available["phone-desktop"] && registered["phone-desktop"] && !s.closing && !s.networkPaused && !s.proxyNetworkLost
 	gate := s.safety.Gate
-	if available["phone-browser"] || available["phone-desktop"] {
+	if available["phone-browser"] {
 		cfg, err := loadConfig(s.configPath)
 		now := time.Now()
 		open := err == nil && gate != nil && gate.Configuration == cfg.Fingerprint() && gate.Mode == cage.GateOpen && gate.PolicyVerified && !gate.Fault && gate.Until.After(now) && gate.Report != nil && gate.Report.Authorizes(gate.RunID, gate.Configuration, now) == nil
 		available["phone-browser"] = available["phone-browser"] && open
-		available["phone-desktop"] = available["phone-desktop"] && open
 	}
 	unsupported := []string{}
 	networkMode := "offline"
 	if s.safety.Gate != nil && s.safety.Gate.PolicyVerified {
 		available["network"] = s.ready && s.windowsNetwork != nil
 		networkMode = s.safety.Gate.Mode
+	}
+	for _, name := range []string{"desktop", "claude-desktop", "editor", "phone-desktop"} {
+		available[name] = false
 	}
 	for _, name := range []string{"clipboard", "terminal", "claude-desktop", "browser", "editor", "projects", "network", "claude-cli", "audio", "desktop-file-chooser", "desktop-downloads", "phone-browser", "phone-desktop", "legacy-mobile-migration"} {
 		if _, exists := available[name]; !exists {

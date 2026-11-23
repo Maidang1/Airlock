@@ -5,7 +5,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"io"
 	"net"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -264,26 +263,9 @@ func TestProjectActionsUseExplicitDirectoryWithoutSwitchingProject(t *testing.T)
 	if script := session.cmd.Args[len(session.cmd.Args)-1]; !strings.HasPrefix(script, "cd "+shellescape.Quote(guestPath(a))+" &&") {
 		t.Fatalf("terminal command opened a different directory: %s", script)
 	}
-	var editorWorkspace string
-	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
-		var input struct {
-			Workspace string `json:"workspace"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			t.Fatal(err)
-		}
-		editorWorkspace = input.Workspace
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"editor"}`)), Header: http.Header{}}, nil
-	}))
-	for _, action := range []string{"editor", "editor-restart"} {
-		w = request(s, "POST", "/api/browser/"+action, s.origin, string(body), true)
-		if w.Code != 200 || editorWorkspace != guestPath(a) || s.workspace() != b {
-			t.Fatalf("%s changed the selected project or ignored its directory: %s", action, w.Body.String())
-		}
-	}
 	for _, path := range []string{t.TempDir(), s.profile} {
 		body, _ = json.Marshal(map[string]string{"workspace": path})
-		for _, endpoint := range []string{"/api/terminals", "/api/browser/editor", "/api/browser/editor-restart"} {
+		for _, endpoint := range []string{"/api/terminals"} {
 			w = request(s, "POST", endpoint, s.origin, string(body), true)
 			if w.Code != 400 {
 				t.Fatalf("unopened directory accepted by %s: %d", endpoint, w.Code)

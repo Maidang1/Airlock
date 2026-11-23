@@ -83,7 +83,7 @@ func (s *Server) macOSGuestObservation(ctx context.Context, in map[string]any) (
 	if err != nil {
 		return result, err
 	}
-	node := "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/editor/lib/node"
+	node := guestos.MacOSNode
 	out, err := s.guestControl(ctx, "exec "+shellescape.QuoteCommand([]string{node, "-e", macOSSafetyProbe, base64.StdEncoding.EncodeToString(data)}), "safety-probe")
 	if err != nil || json.Unmarshal(out, &result) != nil {
 		return result, errors.New("macOS 客机未返回完整的网络观测")

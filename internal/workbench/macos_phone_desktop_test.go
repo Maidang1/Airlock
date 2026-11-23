@@ -3,7 +3,6 @@ package workbench
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,10 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/sylvinus/agent-vm/internal/cage"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -125,92 +122,5 @@ func TestMacOSPhoneDesktopRejectsInvalidFramesAndMapsNativeFailures(t *testing.T
 		if _, status, _ := macOSPhoneDesktopReply(raw, "frame", id); status != http.StatusBadGateway {
 			t.Fatal("invalid frame accepted")
 		}
-	}
-}
-
-func TestMacOSPhoneDesktopHandlerHonorsRoomGateAndRevocation(t *testing.T) {
-	id := uuid.NewString()
-	frame := macPhoneFrame(t, id)
-	var mu sync.Mutex
-	var secret string
-	guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
-		if !strings.Contains(command, "window.sock") {
-			return 0, false
-		}
-		var input macOSWindowRequest
-		if err := json.NewDecoder(channel).Decode(&input); err != nil {
-			return 1, true
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if input.Action == "phone-open" {
-			secret = input.PhoneToken
-		}
-		if secret == "" || input.PhoneToken != secret {
-			t.Error("host failed to bind private lease")
-		}
-		if input.Action == "phone-frame" {
-			_, _ = channel.Write(frame)
-		} else {
-			fmt.Fprintf(channel, `{"id":%q}`, id)
-		}
-		return 0, true
-	})
-	s := guest.s
-	resumeRememberedPhoneHost(t, s)
-	room, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	s.phones.record = &phoneRecord{}
-	s.phones.roomCtx, s.phones.roomProof = room, "current-room"
-	open := fmt.Sprintf(`{"id":%q,"width":390,"height":640}`, id)
-	if response := windowsPhoneRequest(t, s, "POST", "/api/mobile/desktop/open", open, "old-room"); response.Code != 403 {
-		t.Fatalf("old room accepted: %d", response.Code)
-	}
-	if response := windowsPhoneRequest(t, s, "POST", "/api/mobile/desktop/open", open, "current-room"); response.Code != 409 {
-		t.Fatalf("closed gate accepted: %d %s", response.Code, response.Body.String())
-	}
-	cfg, err := loadConfig(s.configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gate, err := cage.NewEgressGate(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := cage.StartGateControl(s.configPath, s.instanceDir(), gate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	if err := gate.BeginCheck(); err != nil {
-		t.Fatal(err)
-	}
-	state := gate.Status()
-	report := cage.SafetyReport{Policy: cage.SafetyPolicyVersion, ID: "phone-fixture", RunID: state.RunID, CheckID: state.CheckID, Configuration: state.Configuration, CreatedAt: time.Now()}
-	for _, check := range []string{"egress_policy", "proxy_transport", "dns_transport", "guest_settings", "browser_settings", "filesystem_boundary", "management_boundary", "fail_closed", "udp_policy", "ipv6_policy", "exit_consistency"} {
-		report.Checks = append(report.Checks, cage.SafetyCheck{ID: check, Title: check, Critical: true, State: cage.CheckPassed, Evidence: "isolated fixture", CheckedAt: report.CreatedAt})
-	}
-	if err := gate.Grant(report); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"/api/mobile/desktop/open", "/api/mobile/desktop/" + id + "/frame"} {
-		method, body := "GET", ""
-		if strings.HasSuffix(path, "open") {
-			method, body = "POST", open
-		}
-		response := windowsPhoneRequest(t, s, method, path, body, "current-room")
-		if response.Code != 200 {
-			t.Fatalf("native handler: %d %s", response.Code, response.Body.String())
-		}
-	}
-	if err := s.account.lockAccess(false); err != nil {
-		t.Fatal(err)
-	}
-	if response := windowsPhoneRequest(t, s, "GET", "/api/mobile/desktop/"+id+"/frame", "", "current-room"); response.Code != 423 {
-		t.Fatal("locked account returned a desktop frame")
-	}
-	cancel()
-	if response := windowsPhoneRequest(t, s, "GET", "/api/mobile/desktop/"+id+"/frame", "", "current-room"); response.Code != 403 {
-		t.Fatal("revoked phone retained frames")
 	}
 }

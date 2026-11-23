@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"al.essio.dev/pkg/shellescape"
 )
 
 // ---------------------------------------------------------------------------
@@ -714,96 +712,4 @@ func microVMExtensionID(id string) bool {
 		}
 	}
 	return true
-}
-
-// ---------------------------------------------------------------------------
-// Editor: the guest launcher cage-microvm-editor keeps a code-server running
-// on the guest loopback and prints its login cookie; the host plants the
-// cookie via CDP and opens the tab, mirroring browser-agent.mjs editor().
-// Images without the launcher answer with the rebuild hint.
-// ---------------------------------------------------------------------------
-
-const (
-	microVMEditorMissing     = "MicroVM 镜像未安装浏览器内编辑器，请运行 make microvm-image 重建镜像并重启环境后再试"
-	microVMEditorUnreachable = "暂时无法确认 MicroVM 的编辑器组件，请确认环境已启动后重试"
-)
-
-const microVMEditorProbeScript = `if test -x /usr/local/bin/cage-microvm-editor; then printf cage-editor-ok; else printf cage-editor-missing; fi`
-
-// microVMEditorWorkspace maps a connected project to the guest path the PTY
-// and the editor launcher agree on; the environment root maps to the guest
-// home, which is shared with the terminal.
-func microVMEditorWorkspace(s *Server, workspace string) string {
-	if workspace == s.environmentDir() {
-		return "/home/work"
-	}
-	_, guest := microVMProjectPath(workspace)
-	return guest
-}
-
-func (s *Server) microVMEditor(ctx context.Context, tr microVMBrowserTransport, restart bool, workspace string) ([]byte, error) {
-	data, err := tr.guestCommand(ctx, microVMEditorProbeScript)
-	if err != nil {
-		return nil, errors.New(microVMEditorUnreachable)
-	}
-	switch strings.TrimSpace(string(data)) {
-	case "cage-editor-ok":
-	case "cage-editor-missing":
-		return nil, errors.New(microVMEditorMissing)
-	default:
-		return nil, errors.New(microVMEditorUnreachable)
-	}
-	action := "ensure"
-	if restart {
-		action = "restart"
-	}
-	script := "DISPLAY=:77 /usr/local/bin/cage-microvm-editor " + shellescape.Quote(action) + " " + shellescape.Quote(workspace)
-	data, err = tr.guestCommand(ctx, script)
-	if err != nil {
-		return nil, err
-	}
-	var launched struct {
-		URL        string `json:"url"`
-		Cookie     string `json:"cookie"`
-		CookieName string `json:"cookie_name"`
-	}
-	if err = json.Unmarshal([]byte(strings.TrimSpace(string(data))), &launched); err != nil || launched.URL == "" || launched.Cookie == "" {
-		return nil, errors.New("编辑器启动器输出无效")
-	}
-	cookieName := launched.CookieName
-	if cookieName == "" {
-		cookieName = "code-server"
-	}
-	if err = tr.cdpBrowser(ctx, "Storage.setCookies", map[string]any{"cookies": []any{map[string]any{
-		"name": cookieName, "value": launched.Cookie, "domain": "127.0.0.1", "path": "/",
-		"httpOnly": true, "secure": false,
-	}}}, nil); err != nil {
-		return nil, err
-	}
-	// Reuse an already-open editor tab for the same surface.
-	pages, err := s.microVMPageList(ctx, tr)
-	if err != nil {
-		return nil, err
-	}
-	for _, page := range pages {
-		if strings.HasPrefix(page.URL, "http://127.0.0.1:18080/") {
-			if err := tr.cdpPage(ctx, page.ID, "Page.navigate", map[string]any{"url": launched.URL}, nil); err != nil {
-				return nil, err
-			}
-			if _, err := tr.cdpHTTP(ctx, "GET", "/json/activate/"+url.PathEscape(page.ID)); err != nil {
-				return nil, err
-			}
-			return json.Marshal(map[string]any{"id": page.ID, "kind": "editor", "title": "编辑器", "url": launched.URL})
-		}
-	}
-	var created struct {
-		TargetID string `json:"targetId"`
-	}
-	if err := tr.cdpBrowser(ctx, "Target.createTarget", map[string]any{"url": launched.URL}, &created); err != nil {
-		return nil, err
-	}
-	if _, err := tr.cdpHTTP(ctx, "GET", "/json/activate/"+url.PathEscape(created.TargetID)); err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]any{"id": created.TargetID, "kind": "editor", "title": "编辑器", "url": launched.URL})
 }

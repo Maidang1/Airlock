@@ -15,10 +15,6 @@ import (
 
 // Copy cold VM disks without expanding their zero-filled regions. Hash the
 // written copy independently before switching any path used by the runtime.
-func copyStorage(ctx context.Context, source, target string, report func(int64, int64)) error {
-	return copyStorageExcluding(ctx, source, target, nil, report)
-}
-
 func copyStorageExcluding(ctx context.Context, source, target string, excluded []string, report func(int64, int64)) error {
 	var total, copied int64
 	var last time.Time
