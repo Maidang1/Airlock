@@ -45,11 +45,11 @@ func (r *RootView) renderBrowserView(c *ui.Context, pal Palette, snap core.Snaps
 	}
 	st.mu.Unlock()
 
-	ui.Column(c).Fill().Background(pal.Bg).Gap(0).Children(func() {
+	ui.Column(c).Fill().Background(ui.Transparent).Gap(0).Children(func() {
 		if !snap.Status.Ready || !snap.Status.VMRunning {
 			ui.Column(c).Fill().Center().Padding(32).Gap(10).Children(func() {
 				ui.Icon(c, IconBrowser).FontSize(28).TextColor(pal.Muted)
-				ui.Text(c, "隔离浏览器尚未启动").FontSize(15).Bold().TextColor(pal.Text)
+				ui.Text(c, "隔离浏览器尚未启动").FontSize(15).FontWeight(600).TextColor(pal.Text)
 				ui.Text(c, "请先在左侧边栏点击「启动环境」并等待就绪。").FontSize(12).TextColor(pal.Muted)
 				if ui.PrimaryButton(c, "启动环境").Disabled(snap.Status.Job.Running).Clicked() {
 					go r.postSimple("/api/start", map[string]any{})
@@ -61,11 +61,11 @@ func (r *RootView) renderBrowserView(c *ui.Context, pal Palette, snap core.Snaps
 		// 1. Native browser tab strip + inline VNC connection status
 		ui.Row(c).
 			FillWidth().
-			Height(36).
+			Height(38).
 			Background(pal.SubtleBg).
 			BorderWidth(0, 0, 1, 0).
 			BorderColor(pal.Border).
-			Padding(4, 10).
+			Padding(4, 12).
 			Gap(4).
 			AlignItems(ui.Center).
 			Children(func() {

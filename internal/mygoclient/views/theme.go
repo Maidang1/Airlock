@@ -26,11 +26,24 @@ const (
 
 type Palette struct {
 	Dark           bool
+	ShellBg        ui.Color
+	SheetBg        ui.Color
+	SheetBorder    ui.Color
 	Bg             ui.Color
 	SubtleBg       ui.Color
 	SidebarBg      ui.Color
 	CardBg         ui.Color
 	ElevatedBg     ui.Color
+	CTABg          ui.Color
+	CTABorder      ui.Color
+	TrayBg         ui.Color
+	TrayBorder     ui.Color
+	ComposerBg     ui.Color
+	ComposerBorder ui.Color
+	LaunchBg       ui.Color
+	LaunchFg       ui.Color
+	PillBg         ui.Color
+	PillBorder     ui.Color
 	HoverBg        ui.Color
 	ActiveNavBg    ui.Color
 	Border         ui.Color
@@ -39,6 +52,7 @@ type Palette struct {
 	SubtleText     ui.Color
 	Accent         ui.Color
 	AccentSoft     ui.Color
+	AccentHalo     ui.Color
 	Success        ui.Color
 	SuccessSoft    ui.Color
 	Warning        ui.Color
@@ -49,55 +63,100 @@ type Palette struct {
 
 func PaletteFor(c *ui.Context) Palette {
 	dark := false
-	if c != nil && c.Theme() != nil {
-		dark = c.Theme().Dark
+	vibrancy := false
+	if c != nil {
+		if c.Theme() != nil {
+			dark = c.Theme().Dark
+		}
+		vibrancy = c.Vibrancy()
 	}
 	if dark {
+		shellBg := ui.Hex("#19191c")
+		if vibrancy {
+			shellBg = ui.RGBA(25, 25, 28, 0.62)
+		}
 		return Palette{
-			Dark:        true,
-			Bg:          ui.Hex("#161618"),
-			SubtleBg:    ui.Hex("#121214"),
-			SidebarBg:   ui.Hex("#1c1c1f"),
-			CardBg:      ui.Hex("#202024"),
-			ElevatedBg:  ui.Hex("#2a2a2f"),
-			HoverBg:     ui.RGBA(255, 255, 255, 0.055),
-			ActiveNavBg: ui.RGBA(255, 255, 255, 0.10),
-			Border:      ui.RGBA(255, 255, 255, 0.075),
-			Text:        ui.Hex("#f4f4f6"),
-			Muted:       ui.Hex("#96969c"),
-			SubtleText:  ui.Hex("#66666c"),
-			Accent:      ui.Hex("#0a84ff"),
-			AccentSoft:  ui.RGBA(10, 132, 255, 0.15),
-			Success:     ui.Hex("#30d158"),
-			SuccessSoft: ui.RGBA(48, 209, 88, 0.15),
-			Warning:     ui.Hex("#ff9f0a"),
-			WarningSoft: ui.RGBA(255, 159, 10, 0.15),
-			Danger:      ui.Hex("#ff453a"),
-			DangerSoft:  ui.RGBA(255, 69, 58, 0.15),
+			Dark:           true,
+			ShellBg:        shellBg,
+			SheetBg:        ui.Hex("#222226"),
+			SheetBorder:    ui.RGBA(255, 255, 255, 0.08),
+			Bg:             ui.Hex("#222226"),
+			SubtleBg:       ui.Hex("#1c1c20"),
+			SidebarBg:      shellBg,
+			CardBg:         ui.Hex("#28282d"),
+			ElevatedBg:     ui.Hex("#2f2f35"),
+			CTABg:          ui.RGBA(255, 255, 255, 0.075),
+			CTABorder:      ui.RGBA(255, 255, 255, 0.105),
+			TrayBg:         ui.Hex("#27272c"),
+			TrayBorder:     ui.RGBA(255, 255, 255, 0.07),
+			ComposerBg:     ui.Hex("#2e2e34"),
+			ComposerBorder: ui.RGBA(255, 255, 255, 0.10),
+			LaunchBg:       ui.Hex("#f5f5f7"),
+			LaunchFg:       ui.Hex("#1d1d1f"),
+			PillBg:         ui.RGBA(255, 255, 255, 0.045),
+			PillBorder:     ui.RGBA(255, 255, 255, 0.085),
+			HoverBg:        ui.RGBA(255, 255, 255, 0.055),
+			ActiveNavBg:    ui.RGBA(255, 255, 255, 0.098),
+			Border:         ui.RGBA(255, 255, 255, 0.08),
+			Text:           ui.Hex("#f5f5f7"),
+			Muted:          ui.Hex("#a1a1a6"),
+			SubtleText:     ui.Hex("#6e6e73"),
+			Accent:         ui.Hex("#0a84ff"),
+			AccentSoft:     ui.RGBA(10, 132, 255, 0.18),
+			AccentHalo:     ui.RGBA(10, 132, 255, 0.24),
+			Success:        ui.Hex("#30d158"),
+			SuccessSoft:    ui.RGBA(48, 209, 88, 0.16),
+			Warning:        ui.Hex("#ff9f0a"),
+			WarningSoft:    ui.RGBA(255, 159, 10, 0.16),
+			Danger:         ui.Hex("#ff453a"),
+			DangerSoft:     ui.RGBA(255, 69, 58, 0.16),
 		}
 	}
-	return Palette{
-		Dark:        false,
-		Bg:          ui.Hex("#f7f7f9"),
-		SubtleBg:    ui.Hex("#f0f0f4"),
-		SidebarBg:   ui.Hex("#ededf2"),
-		CardBg:      ui.Hex("#ffffff"),
-		ElevatedBg:  ui.Hex("#f2f2f6"),
-		HoverBg:     ui.RGBA(0, 0, 0, 0.045),
-		ActiveNavBg: ui.RGBA(0, 0, 0, 0.075),
-		Border:      ui.RGBA(0, 0, 0, 0.075),
-		Text:        ui.Hex("#1d1d1f"),
-		Muted:       ui.Hex("#6e6e73"),
-		SubtleText:  ui.Hex("#8e8e93"),
-		Accent:      ui.Hex("#007aff"),
-		AccentSoft:  ui.RGBA(0, 122, 255, 0.11),
-		Success:     ui.Hex("#34c759"),
-		SuccessSoft: ui.RGBA(52, 199, 89, 0.11),
-		Warning:     ui.Hex("#ff9500"),
-		WarningSoft: ui.RGBA(255, 149, 0, 0.11),
-		Danger:      ui.Hex("#ff3b30"),
-		DangerSoft:  ui.RGBA(255, 59, 48, 0.11),
+	shellBg := ui.Hex("#f3f3f5")
+	if vibrancy {
+		shellBg = ui.RGBA(243, 243, 245, 0.72)
 	}
+	return Palette{
+		Dark:           false,
+		ShellBg:        shellBg,
+		SheetBg:        ui.Hex("#ffffff"),
+		SheetBorder:    ui.RGBA(0, 0, 0, 0.065),
+		Bg:             ui.Hex("#ffffff"),
+		SubtleBg:       ui.Hex("#f5f5f7"),
+		SidebarBg:      shellBg,
+		CardBg:         ui.Hex("#ffffff"),
+		ElevatedBg:     ui.Hex("#f4f4f6"),
+		CTABg:          ui.Hex("#ffffff"),
+		CTABorder:      ui.RGBA(0, 0, 0, 0.085),
+		TrayBg:         ui.Hex("#f4f4f6"),
+		TrayBorder:     ui.RGBA(0, 0, 0, 0.055),
+		ComposerBg:     ui.Hex("#ffffff"),
+		ComposerBorder: ui.RGBA(0, 0, 0, 0.075),
+		LaunchBg:       ui.Hex("#1d1d1f"),
+		LaunchFg:       ui.Hex("#ffffff"),
+		PillBg:         ui.RGBA(0, 0, 0, 0.025),
+		PillBorder:     ui.RGBA(0, 0, 0, 0.075),
+		HoverBg:        ui.RGBA(0, 0, 0, 0.042),
+		ActiveNavBg:    ui.RGBA(0, 0, 0, 0.062),
+		Border:         ui.RGBA(0, 0, 0, 0.075),
+		Text:           ui.Hex("#1d1d1f"),
+		Muted:          ui.Hex("#6e6e73"),
+		SubtleText:     ui.Hex("#8e8e93"),
+		Accent:         ui.Hex("#007aff"),
+		AccentSoft:     ui.RGBA(0, 122, 255, 0.11),
+		AccentHalo:     ui.RGBA(0, 122, 255, 0.16),
+		Success:        ui.Hex("#28cd41"),
+		SuccessSoft:    ui.RGBA(40, 205, 65, 0.13),
+		Warning:        ui.Hex("#ff9500"),
+		WarningSoft:    ui.RGBA(255, 149, 0, 0.13),
+		Danger:         ui.Hex("#ff3b30"),
+		DangerSoft:     ui.RGBA(255, 59, 48, 0.13),
+	}
+}
+
+type navEntry struct {
+	nav    string
+	termID string
 }
 
 // RootView owns client-wide UI state across frames and delegates rendering to specialized panels.
@@ -120,6 +179,8 @@ type RootView struct {
 	activeNav        string
 	returnNav        string
 	lastSettingsNav  string
+	navBack          []navEntry
+	navForward       []navEntry
 	sidebarWidth     float32
 	sidebarCollapsed bool
 	activeTermID     string
@@ -166,7 +227,7 @@ func NewRootView(
 	snap := store.Snapshot()
 	w := snap.ClientPrefs.SidebarWidth
 	if w < 200 || w > 360 {
-		w = 252
+		w = 248
 	}
 	rv := &RootView{
 		Store:            store,
@@ -187,6 +248,8 @@ func NewRootView(
 		expandedProjects: map[string]bool{},
 		sidebarWidth:     w,
 	}
+	rv.workbench.dockMode = "claude"
+	rv.workbench.isolationLabel = "默认隔离"
 	rv.proxy.portStr = "7890"
 	rv.proxy.intervalStr = "24"
 	rv.remoteHosts.form.Port = 22
@@ -225,22 +288,103 @@ func IsSettingsNav(nav string) bool {
 	}
 }
 
+func (r *RootView) pushNavHistoryLocked(prevNav, prevTerm, nextNav, nextTerm string) {
+	if prevNav == nextNav && prevTerm == nextTerm {
+		return
+	}
+	r.navBack = append(r.navBack, navEntry{nav: prevNav, termID: prevTerm})
+	if len(r.navBack) > 32 {
+		r.navBack = r.navBack[len(r.navBack)-32:]
+	}
+	r.navForward = nil
+}
+
+func (r *RootView) CanGoBack() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.navBack) > 0
+}
+
+func (r *RootView) CanGoForward() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.navForward) > 0
+}
+
+func (r *RootView) GoBack() {
+	r.mu.Lock()
+	if len(r.navBack) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	cur := navEntry{nav: r.activeNav, termID: r.activeTermID}
+	prev := r.navBack[len(r.navBack)-1]
+	r.navBack = r.navBack[:len(r.navBack)-1]
+	r.navForward = append(r.navForward, cur)
+	if IsSettingsNav(prev.nav) {
+		r.lastSettingsNav = prev.nav
+	}
+	r.activeNav = prev.nav
+	r.activeTermID = prev.termID
+	r.mu.Unlock()
+	if r.Invalidate != nil {
+		r.Invalidate()
+	}
+}
+
+func (r *RootView) GoForward() {
+	r.mu.Lock()
+	if len(r.navForward) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	cur := navEntry{nav: r.activeNav, termID: r.activeTermID}
+	next := r.navForward[len(r.navForward)-1]
+	r.navForward = r.navForward[:len(r.navForward)-1]
+	r.navBack = append(r.navBack, cur)
+	if IsSettingsNav(next.nav) {
+		r.lastSettingsNav = next.nav
+	}
+	r.activeNav = next.nav
+	r.activeTermID = next.termID
+	r.mu.Unlock()
+	if r.Invalidate != nil {
+		r.Invalidate()
+	}
+}
+
+func (r *RootView) navigateTo(nav, termID string) {
+	if nav == NavClaudeDesktop {
+		nav = NavTerminal
+	}
+	r.mu.Lock()
+	prevNav, prevTerm := r.activeNav, r.activeTermID
+	if !IsSettingsNav(prevNav) && IsSettingsNav(nav) {
+		r.returnNav = prevNav
+	}
+	if IsSettingsNav(nav) {
+		r.lastSettingsNav = nav
+	}
+	r.pushNavHistoryLocked(prevNav, prevTerm, nav, termID)
+	r.activeNav = nav
+	r.activeTermID = termID
+	r.mu.Unlock()
+	if r.Invalidate != nil {
+		r.Invalidate()
+	}
+}
+
 func (r *RootView) SelectNav(section string) {
 	if section == NavClaudeDesktop {
 		section = NavTerminal
 	}
 	r.mu.Lock()
-	if !IsSettingsNav(r.activeNav) && IsSettingsNav(section) {
-		r.returnNav = r.activeNav
+	termID := r.activeTermID
+	if !IsSettingsNav(section) && section != NavTerminal {
+		termID = ""
 	}
-	if IsSettingsNav(section) {
-		r.lastSettingsNav = section
-	}
-	r.activeNav = section
 	r.mu.Unlock()
-	if r.Invalidate != nil {
-		r.Invalidate()
-	}
+	r.navigateTo(section, termID)
 }
 
 func (r *RootView) OpenSettings() {
@@ -249,9 +393,11 @@ func (r *RootView) OpenSettings() {
 	if target == "" {
 		target = NavProxy
 	}
-	if !IsSettingsNav(r.activeNav) {
-		r.returnNav = r.activeNav
+	prevNav, prevTerm := r.activeNav, r.activeTermID
+	if !IsSettingsNav(prevNav) {
+		r.returnNav = prevNav
 	}
+	r.pushNavHistoryLocked(prevNav, prevTerm, target, prevTerm)
 	r.activeNav = target
 	r.mu.Unlock()
 	if r.Invalidate != nil {
@@ -265,6 +411,8 @@ func (r *RootView) CloseSettings() {
 	if ret == "" || IsSettingsNav(ret) {
 		ret = NavTerminal
 	}
+	prevNav, prevTerm := r.activeNav, r.activeTermID
+	r.pushNavHistoryLocked(prevNav, prevTerm, ret, prevTerm)
 	r.activeNav = ret
 	r.mu.Unlock()
 	if r.Invalidate != nil {
@@ -273,15 +421,9 @@ func (r *RootView) CloseSettings() {
 }
 
 func (r *RootView) SelectProjectHome(workspace string) {
-	r.mu.Lock()
-	r.activeTermID = ""
-	r.activeNav = NavTerminal
-	r.mu.Unlock()
+	r.navigateTo(NavTerminal, "")
 	if workspace != "" && workspace != r.Store.Snapshot().Status.Workspace {
 		go r.activateProject(workspace, false)
-	}
-	if r.Invalidate != nil {
-		r.Invalidate()
 	}
 }
 
@@ -324,7 +466,7 @@ func (r *RootView) View(c *ui.Context) {
 	if c.Vibrancy() {
 		c.Root().Background(ui.Transparent)
 	} else {
-		c.Root().Background(pal.Bg)
+		c.Root().Background(pal.ShellBg)
 	}
 
 	r.Terminals.SetStyle(snap.Appearance.CodeFontSize, pal.Dark)
@@ -416,20 +558,20 @@ func ApplyThemePreference(c *ui.Context, mode string) {
 	if want != nil {
 		if want.Dark {
 			want = want.WithAccent(ui.Hex("#0a84ff"))
-			want.Background = ui.Hex("#1e1e1e")
-			want.Surface = ui.Hex("#3a3a40")
-			want.SurfaceHover = ui.Hex("#46464d")
-			want.SurfacePressed = ui.Hex("#52525a")
-			want.Border = ui.RGBA(255, 255, 255, 0.12)
+			want.Background = ui.Hex("#222226")
+			want.Surface = ui.Hex("#2e2e34")
+			want.SurfaceHover = ui.Hex("#3a3a41")
+			want.SurfacePressed = ui.Hex("#46464e")
+			want.Border = ui.RGBA(255, 255, 255, 0.10)
 			want.Text = ui.Hex("#f5f5f7")
-			want.TextMuted = ui.Hex("#98989d")
+			want.TextMuted = ui.Hex("#a1a1a6")
 		} else {
 			want = want.WithAccent(ui.Hex("#007aff"))
 			want.Background = ui.Hex("#ffffff")
-			want.Surface = ui.Hex("#e9e9ee")
-			want.SurfaceHover = ui.Hex("#e0e0e7")
-			want.SurfacePressed = ui.Hex("#d4d4dd")
-			want.Border = ui.RGBA(0, 0, 0, 0.10)
+			want.Surface = ui.Hex("#f4f4f6")
+			want.SurfaceHover = ui.Hex("#eaecef")
+			want.SurfacePressed = ui.Hex("#dfe2e7")
+			want.Border = ui.RGBA(0, 0, 0, 0.085)
 			want.Text = ui.Hex("#1d1d1f")
 			want.TextMuted = ui.Hex("#6e6e73")
 		}
@@ -457,11 +599,11 @@ func Card(c *ui.Context, pal Palette, fn func()) ui.Element {
 	col := ui.Column(c).
 		Background(pal.CardBg).
 		Border(1, pal.Border).
-		Radius(10).
+		Radius(12).
 		Padding(16, 18).
 		Gap(10)
 	if !pal.Dark {
-		col.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.04))
+		col.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.035))
 	}
 	return col.Children(fn)
 }
@@ -472,7 +614,7 @@ func InsetDivider(c *ui.Context, pal Palette) {
 
 func SectionHeading(c *ui.Context, pal Palette, title, subtitle string) {
 	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, title).FontSize(15).Bold().TextColor(pal.Text)
+		ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(pal.Text)
 		if subtitle != "" {
 			ui.Text(c, subtitle).FontSize(12).TextColor(pal.Muted)
 		}
@@ -481,7 +623,7 @@ func SectionHeading(c *ui.Context, pal Palette, title, subtitle string) {
 
 func PillBadge(c *ui.Context, label string, fg, bg ui.Color) ui.Element {
 	return ui.Box(c).Background(bg).Radius(999).Padding(2, 9).Children(func() {
-		ui.Text(c, label).FontSize(11).Bold().TextColor(fg)
+		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(fg)
 	})
 }
 
@@ -510,13 +652,14 @@ func KeyValueRow(c *ui.Context, pal Palette, label, value string) {
 	})
 }
 
-// PageScroll centers a maxWidth content column inside a scrollable backdrop so wide
-// desktop windows do not leave an awkward empty right half.
+// PageScroll centers a maxWidth content column inside a transparent scrollable container
+// so secondary panels inherit the floating SheetBg seamlessly.
 func PageScroll(c *ui.Context, pal Palette, maxWidth, pad float32, fn func()) {
 	if maxWidth > 860 {
 		maxWidth = 860
 	}
-	ui.Scroll(c).Fill().Background(pal.Bg).Padding(20, 28).Children(func() {
+	_ = pal
+	ui.Scroll(c).Fill().Background(ui.Transparent).Padding(24, 32).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Box(c).MaxWidth(maxWidth).FillWidth().Children(fn)
 		})

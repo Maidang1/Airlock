@@ -471,6 +471,14 @@ func (s *TerminalSession) PasteText(text string) {
 	}
 }
 
+func (s *TerminalSession) SendInput(text string) error {
+	if s.conn == nil || text == "" {
+		return nil
+	}
+	_, err := s.conn.Write([]byte(text))
+	return err
+}
+
 func (s *TerminalSession) View(c *ui.Context) ui.Element {
 	if s.term == nil {
 		return ui.Box(c).Fill()

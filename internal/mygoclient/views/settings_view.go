@@ -169,14 +169,22 @@ func (r *RootView) renderGeneralSettingsTab(c *ui.Context, pal Palette, snap cor
 	Card(c, pal, func() {
 		ui.Text(c, "本机客户端外观与声音").FontSize(14).Bold().TextColor(pal.Text)
 		ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
-			themeMode := prefs.ThemeMode
-			ui.Text(c, "主题模式：").FontSize(12).TextColor(pal.Muted)
-			sel := ui.Select(c, &themeMode, []string{"system", "light", "dark"})
-			if sel.Changed() {
+			modes := []string{"system", "light", "dark"}
+			modeIdx := 0
+			for i, m := range modes {
+				if m == prefs.ThemeMode {
+					modeIdx = i
+					break
+				}
+			}
+			prevModeIdx := modeIdx
+			ui.Text(c, "外观主题：").FontSize(12).TextColor(pal.Muted)
+			ui.Segmented(c, &modeIdx, "跟随系统", "浅色", "深色").Label("外观主题")
+			if modeIdx != prevModeIdx && modeIdx >= 0 && modeIdx < len(modes) {
+				nextMode := modes[modeIdx]
 				r.Store.UpdateClientPreferences(func(p *core.ClientPreferences) {
-					p.ThemeMode = themeMode
+					p.ThemeMode = nextMode
 				})
-				SyncNativeAppTheme(themeMode)
 			}
 
 			muted := prefs.AudioMuted

@@ -303,9 +303,7 @@ func main() {
 			MinWidth:             1024,
 			MinHeight:            660,
 			TitleBarStyle:        mygo.TitleBarHidden,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
-			Transparent:          true,
-			Vibrancy:             mygo.VibrancySidebar,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 15},
 			StateKey:             "main",
 			Content:              ui.View(rootView.View),
 		})

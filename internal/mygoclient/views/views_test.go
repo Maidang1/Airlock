@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -945,17 +946,107 @@ func TestCreateAndCloseTerminalFlowUI(t *testing.T) {
 		return nav == NavTerminal && activeID == "term-1" && tester.HasText("终端 1")
 	}, "newly created CLI terminal becomes active and appears in sidebar")
 
-	// Return to project home and close the ended terminal to free its slot.
+	// Return to project home and close the ended terminal via the sidebar close button.
 	if err := tester.Click("demo"); err != nil {
 		t.Fatalf("click project home: %v", err)
 	}
-	waitTester(t, tester, func() bool { return tester.HasText("当前项目会话 (2)") }, "project home lists both running and ended terminals")
-	if err := tester.Click("关闭"); err != nil {
-		t.Fatalf("click 关闭 on ended terminal: %v", err)
+	waitTester(t, tester, func() bool { return tester.HasText("欢迎回来，当前工作区 demo") && tester.HasText("终端 0（已结束）") }, "project home and sidebar show ended terminal")
+	if err := tester.Click("关闭终端"); err != nil {
+		t.Fatalf("click 关闭终端 on ended terminal: %v", err)
 	}
 	waitTester(t, tester, func() bool {
-		return !tester.HasText("终端 0（已结束）") && tester.HasText("当前项目会话 (1)")
-	}, "ended terminal removed after closing")
+		return !tester.HasText("终端 0（已结束）") && tester.HasText("终端 1")
+	}, "ended terminal removed after closing while active terminal remains")
+}
+
+func writeTesterPNG(t *testing.T, dir, name string, img image.Image) {
+	t.Helper()
+	if dir == "" || img == nil {
+		return
+	}
+	path := filepath.Join(dir, name)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create snapshot %s: %v", path, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode snapshot %s: %v", path, err)
+	}
+}
+
+func TestMacOSNativeWorkbenchDockAndThemeUI(t *testing.T) {
+	st := &mockWorkbenchState{
+		accountExists: true,
+		unlocked:      true,
+		vmRunning:     true,
+		proxySelected: "node-a",
+		terminals: []core.TerminalSummary{
+			{ID: "term-1", Title: "终端 1", Workspace: "/Users/alice/projects/demo", Kind: "claude"},
+		},
+		nextTermSeq: 1,
+	}
+	_, rv, tester := newMockWorkbench(t, st)
+	tester.SetSize(1380, 880)
+	tester.SetScale(2)
+	tester.SetTitleBar(ui.TitleBar{Height: 44, Left: 76, Bottom: 44})
+	tester.SetDark(false)
+
+	waitTester(t, tester, func() bool {
+		return tester.HasText("欢迎回来，当前工作区 demo") &&
+			tester.HasText("Claude Code") &&
+			tester.HasText("自动调度账号") &&
+			tester.HasText("默认隔离") &&
+			tester.HasText("启动会话")
+	}, "macOS native workbench overview and bottom dock")
+
+	snapDir := os.Getenv("AIRLOCK_RENDER_SNAPSHOT_DIR")
+	if snapDir != "" {
+		tester.Frame()
+		writeTesterPNG(t, snapDir, "go-light-home.png", tester.Image())
+
+		tester.SetDark(true)
+		tester.Frame()
+		writeTesterPNG(t, snapDir, "go-dark-home.png", tester.Image())
+
+		tester.SetDark(false)
+		rv.SelectNav(NavSettings)
+		waitTester(t, tester, func() bool { return tester.HasText("外观主题：") && tester.HasText("深色") }, "settings view before snapshot")
+		tester.Frame()
+		writeTesterPNG(t, snapDir, "go-light-settings.png", tester.Image())
+
+		rv.CloseSettings()
+		waitTester(t, tester, func() bool { return tester.HasText("欢迎回来，当前工作区 demo") }, "return to project home")
+	}
+
+	// Verify Settings -> Segmented theme toggle updates ClientPrefs.ThemeMode
+	rv.SelectNav(NavSettings)
+	waitTester(t, tester, func() bool { return tester.HasText("深色") }, "settings theme segmented control")
+	if err := tester.Click("深色"); err != nil {
+		t.Fatalf("click 深色 segmented option: %v", err)
+	}
+	tester.Frame()
+	if got := rv.Store.Snapshot().ClientPrefs.ThemeMode; got != "dark" {
+		t.Fatalf("expected ThemeMode=dark after clicking 深色, got %q", got)
+	}
+	rv.CloseSettings()
+	waitTester(t, tester, func() bool { return tester.HasText("输入任务提示词") }, "back to home dock")
+
+	// Verify typing a prompt into the bottom dock composer and clicking 启动会话 launches a Claude terminal
+	if err := tester.Click("输入任务提示词"); err != nil {
+		t.Fatalf("focus dock prompt: %v", err)
+	}
+	tester.Type("检查沙盒网络策略")
+	if err := tester.Click("启动会话"); err != nil {
+		t.Fatalf("click 启动会话: %v", err)
+	}
+	waitTester(t, tester, func() bool {
+		rv.mu.Lock()
+		activeID := rv.activeTermID
+		nav := rv.activeNav
+		rv.mu.Unlock()
+		return nav == NavTerminal && activeID == "term-2" && tester.HasText("终端 2")
+	}, "dock launch creates and activates term-2")
 }
 
 type testProjectPicker struct {
